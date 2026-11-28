@@ -60,6 +60,36 @@ export async function unregisterPush() {
   if (id) await api.removeDevice(id);
 }
 
+// Diagnostic only: never registers a device, changes preferences or cancels work.
+export async function checkDeliveryStatus() {
+  const owner = getSession()?.user.id;
+  if (!owner) throw new Error("Sign in before checking delivery status.");
+  if (
+    Platform.OS === "web" ||
+    !isDevice ||
+    Constants.executionEnvironment === "storeClient"
+  )
+    throw new Error(
+      "Check delivery status on your physical development build.",
+    );
+  const [remote, receipt, handoff, scheduled] = await Promise.all([
+    api.notificationPreferences(),
+    readLocal(`lapse.push.verified.${owner}`),
+    readLocal(`lapse.push.${owner}`),
+    Notifications.getAllScheduledNotificationsAsync(),
+  ]);
+  if (getSession()?.user.id !== owner)
+    throw new Error("Your account changed. Check delivery status again.");
+  return {
+    serverConfigured: remote.configured,
+    receiptRecorded: receipt === "received",
+    handoffSaved: handoff === "active",
+    localQueueCount: scheduled.filter((row) =>
+      row.identifier.startsWith("lapse:"),
+    ).length,
+  };
+}
+
 export async function sendTestPush() {
   if (
     Platform.OS === "web" ||

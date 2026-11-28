@@ -300,9 +300,7 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
           notification.request.content.data?.test === true &&
           entry?.id.startsWith(user.id + ":")
         ) {
-          setTestMessage(
-            "Remote push received on this device. Scheduled dispatch remains disabled.",
-          );
+          setTestMessage("Remote push received on this device.");
           void writeLocal(`lapse.push.verified.${user.id}`, "received").catch(
             () => {},
           );

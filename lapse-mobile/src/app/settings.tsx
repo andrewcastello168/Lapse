@@ -9,6 +9,7 @@ import { useAuth } from "@/context/auth";
 import { usePreferences, type Mode } from "@/context/preferences";
 import { useLocalNotifications } from "@/context/notifications";
 import { api } from "@/services/api";
+import { checkDeliveryStatus } from "@/services/push-device";
 import { BottomSheet } from "@/components/bottom-sheet";
 import { SelectionRow, offsetLabel } from "@/components/selection-row";
 import {
@@ -41,6 +42,8 @@ export default function Settings() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [showTime, setShowTime] = useState(false);
+  const [checkingDelivery, setCheckingDelivery] = useState(false);
+  const [deliveryMessage, setDeliveryMessage] = useState("");
   const [zoneLimit, setZoneLimit] = useState(50);
   const back = () =>
     router.canGoBack() ? router.back() : router.replace("/(tabs)/preferences");
@@ -250,6 +253,43 @@ export default function Settings() {
                   style={{ color: c.text, lineHeight: 22, marginVertical: 12 }}
                 >
                   {notifications.testMessage}
+                </Text>
+              ) : null}
+              <Button
+                title={
+                  checkingDelivery
+                    ? "Checking delivery..."
+                    : "Check delivery status"
+                }
+                disabled={checkingDelivery || notifications.syncing}
+                onPress={async () => {
+                  setCheckingDelivery(true);
+                  setDeliveryMessage("");
+                  try {
+                    const result = await checkDeliveryStatus();
+                    setDeliveryMessage(
+                      `Server configured: ${result.serverConfigured ? "yes" : "no"}. ` +
+                        `Test receipt recorded: ${result.receiptRecorded ? "yes" : "no"}. ` +
+                        `Remote handoff saved: ${result.handoffSaved ? "yes" : "no"}. ` +
+                        `Local Lapse reminders queued: ${result.localQueueCount}.`,
+                    );
+                  } catch (reason) {
+                    setDeliveryMessage(
+                      reason instanceof Error
+                        ? reason.message
+                        : "Unable to check delivery status.",
+                    );
+                  } finally {
+                    setCheckingDelivery(false);
+                  }
+                }}
+              />
+              {deliveryMessage ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={{ color: c.text, lineHeight: 22, marginTop: 12 }}
+                >
+                  {deliveryMessage}
                 </Text>
               ) : null}
             </View>

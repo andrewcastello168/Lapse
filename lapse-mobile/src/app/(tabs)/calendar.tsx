@@ -281,7 +281,7 @@ export default function Calendar() {
         retry={() => setRetry((n) => n + 1)}
         empty={!loading && !error && !events.length}
         title="A little breathing room"
-        message="No expirations or renewals on this date."
+        message="No events, expirations, or renewals on this date."
       />
       {!loading && !error
         ? events.map((event) => (
@@ -290,6 +290,7 @@ export default function Calendar() {
                 event.userItemId + (event.occurrenceKey ?? event.occurrenceDate)
               }
               event={event}
+              showDate={false}
             />
           ))
         : null}

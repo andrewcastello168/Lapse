@@ -1,12 +1,12 @@
-import { useState } from "react";
-import { Platform, Pressable, Switch, View } from "react-native";
-import { DateTimePicker } from "@expo/ui/community/datetime-picker";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, Switch, View } from "react-native";
+import { ClockInput } from "./clock-input";
 import { Text } from "./typography";
 import { Input, Button } from "./ui";
 import { EventTimezonePicker } from "./event-timezone-picker";
 import { CalendarInput } from "./calendar-input";
 import { usePreferences } from "@/context/preferences";
-import { dateInZone } from "@/utils/item-dates";
+import { dateInZone, hourClock } from "@/utils/item-dates";
 import type { EventInput, EventItem, EventItemInput } from "@/types/models";
 export type EventDraft = {
   event: EventInput;
@@ -94,92 +94,18 @@ export const eventInput = (
     meetingUrl: draft.event.meetingUrl?.trim() || null,
   },
 });
-function ClockInput({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const { colors: c, dark } = usePreferences(),
-    [show, setShow] = useState(false);
-  const date = new Date();
-  const parts = value.split(":").map(Number);
-  date.setHours(parts[0] || 0, parts[1] || 0, 0, 0);
-  return (
-    <View style={{ marginBottom: 20 }}>
-      {Platform.OS === "web" ? (
-        <Input
-          label={label}
-          value={value}
-          onChangeText={onChange}
-          placeholder="HH:mm"
-          maxLength={5}
-        />
-      ) : (
-        <>
-          <Text
-            style={{
-              color: c.text,
-              fontSize: 13,
-              fontWeight: "600",
-              marginBottom: 8,
-            }}
-          >
-            {label}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            onPress={() => setShow(true)}
-            style={{
-              minHeight: 50,
-              borderWidth: 1,
-              borderColor: c.border,
-              borderRadius: 12,
-              padding: 14,
-            }}
-          >
-            <Text style={{ color: c.text }}>
-              {value
-                ? new Intl.DateTimeFormat(undefined, {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }).format(date)
-                : "Choose time"}
-            </Text>
-          </Pressable>
-        </>
-      )}
-      {show && Platform.OS !== "web" ? (
-        <DateTimePicker
-          value={date}
-          mode="time"
-          themeVariant={dark ? "dark" : "light"}
-          onDismiss={() => setShow(false)}
-          onValueChange={(_, d) => {
-            onChange(
-              String(d.getHours()).padStart(2, "0") +
-                ":" +
-                String(d.getMinutes()).padStart(2, "0"),
-            );
-            setShow(false);
-          }}
-        />
-      ) : null}
-    </View>
-  );
-}
 export function EventFields({
   value,
   onChange,
+  children,
+  advancedContent,
 }: {
   value: EventDraft;
   onChange: (v: EventDraft) => void;
+  children: ReactNode;
+  advancedContent: ReactNode;
 }) {
-  const { colors: c } = usePreferences(),
+  const { colors: c, reminderHour } = usePreferences(),
     e = value.event;
   const set = (patch: Partial<EventInput>) =>
     onChange({ ...value, event: { ...e, ...patch } });
@@ -191,6 +117,14 @@ export function EventFields({
     ["Yearly", 1, 0, 0],
   ] as const;
   const [advanced, setAdvanced] = useState(false);
+  const priorTimes = useRef<
+    Partial<
+      Record<
+        "allDay" | "timed",
+        Pick<EventInput, "startTime" | "endDate" | "endTime" | "reminderTime">
+      >
+    >
+  >({});
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [custom, setCustom] = useState(
     value.repeatMode === "RECURRING" &&
@@ -206,7 +140,7 @@ export function EventFields({
   return (
     <View>
       <CalendarInput
-        label={e.allDay ? "Date (all day)" : "Date"}
+        label="Date"
         value={e.startDate}
         onChange={(startDate) => set({ startDate })}
       />
@@ -217,6 +151,39 @@ export function EventFields({
           onChange={(startTime) => set({ startTime })}
         />
       ) : null}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          minHeight: 48,
+          marginBottom: 16,
+        }}
+      >
+        <Text style={{ color: c.text, fontWeight: "600" }}>All day</Text>
+        <Switch
+          accessibilityLabel="All day"
+          value={e.allDay}
+          onValueChange={(allDay) => {
+            const { startTime, endDate, endTime, reminderTime } = e;
+            priorTimes.current[e.allDay ? "allDay" : "timed"] = {
+              startTime,
+              endDate,
+              endTime,
+              reminderTime,
+            };
+            set({
+              allDay,
+              ...(priorTimes.current[allDay ? "allDay" : "timed"] ?? {
+                startTime: allDay ? null : hourClock(9),
+                endDate: null,
+                endTime: null,
+                reminderTime: allDay ? hourClock(reminderHour) : null,
+              }),
+            });
+          }}
+        />
+      </View>
       <Button
         title={
           repeatOpen
@@ -310,6 +277,21 @@ export function EventFields({
           ) : null}
         </>
       ) : null}
+      {e.allDay ? (
+        <View style={{ marginTop: 16 }}>
+          <ClockInput
+            label="Notify at"
+            value={e.reminderTime ?? hourClock(reminderHour)}
+              onChange={(reminderTime) => {
+                if (reminderTime) set({ reminderTime });
+              }}
+          />
+          <Text style={{ color: c.muted, lineHeight: 19, marginBottom: 8 }}>
+            All-day reminders arrive at this time on the selected reminder days.
+          </Text>
+        </View>
+      ) : null}
+      {children}
       <Button
         title={advanced ? "Hide advanced options" : "Advanced options"}
         variant="secondary"
@@ -317,29 +299,6 @@ export function EventFields({
       />
       {advanced ? (
         <View style={{ marginTop: 18 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 20,
-            }}
-          >
-            <Text style={{ color: c.text, fontWeight: "600" }}>All day</Text>
-            <Switch
-              accessibilityLabel="All day"
-              value={e.allDay}
-              onValueChange={(allDay) =>
-                set({
-                  allDay,
-                  startTime: allDay ? null : "09:00",
-                  endDate: null,
-                  endTime: null,
-                  reminderTime: allDay ? "09:00" : null,
-                })
-              }
-            />
-          </View>
           <View
             style={{
               flexDirection: "row",
@@ -402,13 +361,7 @@ export function EventFields({
                 }
               />
             </View>
-          ) : (
-            <ClockInput
-              label="All-day reminder time"
-              value={e.reminderTime ?? "09:00"}
-              onChange={(reminderTime) => set({ reminderTime })}
-            />
-          )}
+          ) : null}
           <Input
             label="Location (optional)"
             value={e.location ?? ""}
@@ -425,6 +378,7 @@ export function EventFields({
             placeholder="https://"
             maxLength={2048}
           />
+          {advancedContent}
         </View>
       ) : null}
     </View>

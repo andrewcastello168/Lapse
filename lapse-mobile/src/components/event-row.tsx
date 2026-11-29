@@ -1,9 +1,9 @@
 import { Pressable, View } from "react-native";
 import { Text } from "./typography";
 import { StorageImage } from "./storage-image";
-import { useThemeColors } from "@/context/preferences";
+import { usePreferences } from "@/context/preferences";
 import type { EventItem } from "@/types/models";
-import { formatDate } from "@/utils/item-dates";
+import { formatDate, formatDateTime } from "@/utils/item-dates";
 export function EventRow({
   item,
   onPress,
@@ -11,7 +11,7 @@ export function EventRow({
   item: EventItem;
   onPress: () => void;
 }) {
-  const c = useThemeColors(),
+  const { colors: c, timezone } = usePreferences(),
     o =
       item.current_occurrences.at(-1) ??
       item.next_occurrence ??
@@ -25,13 +25,7 @@ export function EventRow({
   const when = o
     ? item.event.all_day
       ? formatDate(o.startDate) + " · All day"
-      : new Intl.DateTimeFormat(undefined, {
-          timeZone: item.event.timezone,
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        }).format(new Date(o.startsAt))
+      : formatDateTime(o.startsAt, timezone)
     : "No future occurrence";
   return (
     <Pressable

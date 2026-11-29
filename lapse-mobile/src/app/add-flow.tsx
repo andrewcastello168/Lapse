@@ -2,6 +2,7 @@ import { EventFields, blankEvent, eventInput } from "@/components/event-fields";
 import { ReminderPicker } from "@/components/reminder-picker";
 import {
   ItemContentFields,
+  NotificationMessageInput,
   type ItemContent,
 } from "@/components/item-content-fields";
 import { usePreferences } from "@/context/preferences";
@@ -21,7 +22,7 @@ import {
 
 import { api } from "@/services/api";
 import type { Category, MasterItem } from "@/types/models";
-import { parseDate } from "@/utils/item-dates";
+import { hourClock, parseDate } from "@/utils/item-dates";
 const blank = (): ExpiryDraft => ({
   expiryType: "ONCE",
   expiryDate: "",
@@ -29,7 +30,10 @@ const blank = (): ExpiryDraft => ({
   renewalMode: "AUTOMATIC",
 });
 export default function AddFlow() {
-  const { colors: c, timezone } = usePreferences();
+  const prefs = usePreferences();
+  const c = prefs.colors;
+  const timezone =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || prefs.timezone;
   const [kind, setKind] = useState<"EXPIRATION" | "EVENT">("EXPIRATION");
   const [event, setEvent] = useState(() => blankEvent(timezone));
   const [reminderTimes, setReminderTimes] = useState<number[] | null>(null);
@@ -158,6 +162,9 @@ export default function AddFlow() {
           : await api.createItem({
               ...content,
               ...draftInput(draft),
+              ...(reminderTimes === null || draft.expiryType === "NEVER"
+                ? {}
+                : { reminderTimes }),
               ...(master
                 ? { miId: master.id }
                 : { mcId: category.id, itemName: name.trim() }),
@@ -225,6 +232,7 @@ export default function AddFlow() {
                 setKind(type);
                 setCategory(null);
                 setMaster(null);
+                setReminderTimes(null);
                 setSearch("");
                 setCategories([]);
               }}
@@ -342,6 +350,7 @@ export default function AddFlow() {
                     accessibilityRole="button"
                     onPress={() => {
                       setMaster(row);
+                      setReminderTimes(null);
                       setName(row.name);
                       setContent({ notes: "", notificationMessage: "" });
                       const defaults = row.defaults;
@@ -353,7 +362,9 @@ export default function AddFlow() {
                           ...blankEvent(timezone).event,
                           allDay: defaults?.allDay ?? false,
                           startTime: defaults?.allDay ? null : "09:00",
-                          reminderTime: defaults?.allDay ? "09:00" : null,
+                          reminderTime: defaults?.allDay
+                            ? hourClock(prefs.reminderHour)
+                            : null,
                         },
                       });
                       setDraft({
@@ -412,6 +423,7 @@ export default function AddFlow() {
                 onPress={() => {
                   setCustom(true);
                   setMaster(null);
+                  setReminderTimes(null);
                   setName("");
                   setDraft(blank());
                   setEvent(blankEvent(timezone));
@@ -513,18 +525,47 @@ export default function AddFlow() {
                     setReminderTimes(null);
                   setEvent(next);
                 }}
-              />
-              <ReminderPicker
-                value={reminderTimes}
-                onChange={setReminderTimes}
-                kind={event.event.allDay ? "days" : "minutes"}
-                onDay="On the event day"
-              />
+                advancedContent={
+                  <NotificationMessageInput
+                    value={content.notificationMessage}
+                    onChange={(notificationMessage) =>
+                      setContent({ ...content, notificationMessage })
+                    }
+                  />
+                }
+              >
+                <ReminderPicker
+                  value={reminderTimes}
+                  onChange={setReminderTimes}
+                  kind={event.event.allDay ? "days" : "minutes"}
+                  defaults={
+                    event.event.allDay
+                      ? prefs.allDayReminderDays
+                      : prefs.eventReminderMinutes
+                  }
+                  onDay="On the event day"
+                />
+                <ItemContentFields
+                  value={content}
+                  onChange={setContent}
+                  notesOnly
+                />
+              </EventFields>
             </>
           ) : (
-            <ExpiryFields value={draft} onChange={setDraft} />
+            <>
+              <ExpiryFields value={draft} onChange={setDraft} />
+              {draft.expiryType !== "NEVER" ? (
+                <ReminderPicker
+                  kind="days"
+                  value={reminderTimes}
+                  defaults={prefs.reminderOffsets}
+                  onChange={setReminderTimes}
+                />
+              ) : null}
+              <ItemContentFields value={content} onChange={setContent} />
+            </>
           )}
-          <ItemContentFields value={content} onChange={setContent} />
           {error ? (
             <Text
               accessibilityRole="alert"

@@ -22,15 +22,52 @@ export function parseDate(value: string): Date | null {
     ? date
     : null;
 }
-export function formatDate(value?: string | null): string {
+export function formatDate(value?: string | null, locale?: string): string {
   const date = value ? parseDate(value.slice(0, 10)) : null;
   return date
-    ? date.toLocaleDateString("en-GB", {
+    ? date.toLocaleDateString(locale, {
         day: "numeric",
         month: "short",
         year: "numeric",
       })
     : "";
+}
+export function formatTime(date: Date, timeZone?: string, locale?: string) {
+  const parts = new Intl.DateTimeFormat(locale, {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).formatToParts(date);
+  return parts
+    .map((part, index) =>
+      part.type === "literal" &&
+      parts[index - 1]?.type === "hour" &&
+      parts[index + 1]?.type === "minute"
+        ? ":"
+        : part.value,
+    )
+    .join("");
+}
+
+export function clockDate(value: string) {
+  const [hour, minute] = value.split(":").map(Number);
+  const date = new Date(2000, 0, 15, hour || 0, minute || 0);
+  return date;
+}
+
+export const hourClock = (hour: number) =>
+  `${String(hour).padStart(2, "0")}:00`;
+
+export function formatDateTime(instant: string, zone?: string) {
+  const date = new Date(instant);
+  if (!Number.isFinite(date.getTime())) return "";
+  const dateLabel = date.toLocaleDateString(undefined, {
+    timeZone: zone,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  return dateLabel + " · " + formatTime(date, zone);
 }
 export function intervalLabel(interval: Interval) {
   return (["years", "months", "days"] as const)

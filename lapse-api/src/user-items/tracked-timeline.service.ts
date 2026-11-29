@@ -19,6 +19,7 @@ import {
   type EventOffset,
 } from '../expiration/events.js';
 import { withImages } from '../catalog-images.js';
+import { CategoriesService } from '../categories/categories.service.js';
 import {
   localReminderPlan,
   type EventPreferences,
@@ -30,6 +31,7 @@ export class TrackedTimelineService {
     @Inject(DATABASE) private readonly db: Knex,
     private readonly items: TrackedItemsService,
     private readonly legacy: TimelineService,
+    private readonly categories: CategoriesService,
   ) {}
   async catalog(kind: 'EVENT' | 'EXPIRATION', categoryId?: number) {
     if (!['EVENT', 'EXPIRATION'].includes(kind))
@@ -49,12 +51,7 @@ export class TrackedTimelineService {
         .orderBy('m.name');
       return Promise.all(rows.map(withImages));
     }
-    const rows = await this.db('master_category_item_types as t')
-      .join('master_categories as c', 'c.id', 't.mc_id')
-      .where({ 't.item_kind': kind, 't.is_active': true, 'c.is_active': true })
-      .select('c.id', 'c.name', 'c.image_path')
-      .orderBy('c.id');
-    return Promise.all(rows.map(withImages));
+    return this.categories.findAll(kind);
   }
   async timeline(userId: string, q: QueryTimelineDto, zone: string) {
     const { from, to } = this.legacy.range(q, zone),

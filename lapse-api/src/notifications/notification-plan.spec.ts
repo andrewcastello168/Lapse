@@ -22,6 +22,16 @@ const prefs = {
   timezone: 'Asia/Kathmandu',
 };
 describe('server reminder planning', () => {
+  it('delivers the day before expiration at the configured local hour', () => {
+    const rows = deliveryPlan(
+      [{ ...item, expiry_type: 'ONCE', expiry_date: '2026-12-10' }],
+      { ...prefs, offsets: [1], timezone: 'Asia/Jakarta' },
+      Date.parse('2026-12-09T02:01:00Z'),
+    );
+    expect(rows.map(({ instant }) => instant)).toEqual([
+      '2026-12-09T02:00:00.000Z',
+    ]);
+  });
   it('covers future occurrences when offset exceeds interval and fractional zones', () => {
     const rows = deliveryPlan(
       [item],

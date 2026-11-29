@@ -1,4 +1,10 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  ParseBoolPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { CategoriesService } from './categories.service.js';
@@ -9,7 +15,10 @@ export class CategoriesController {
   constructor(private readonly categoriesService: CategoriesService) {}
 
   @Get()
-  findAll() {
-    return this.categoriesService.findAll();
+  findAll(
+    @Query('includeEvents', new ParseBoolPipe({ optional: true }))
+    includeEvents = false,
+  ) {
+    return this.categoriesService.findAll(includeEvents ? 'ALL' : 'EXPIRATION');
   }
 }

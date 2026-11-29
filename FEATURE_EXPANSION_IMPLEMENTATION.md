@@ -279,3 +279,9 @@ The inventory below lists changed tracked files and new source/test/runbook file
 - `supabase/functions/notifications/handler.ts`
 - `supabase/functions/notifications/index.ts`
 - `supabase/scheduler/event-minute-job.inactive.sql`
+
+## Reminder settings refinement
+
+Notification Settings now groups defaults under Events and Expirations. The shared reminder sheet applies selected reminders together when saved. Timed events count back from their start. Expirations use the account’s Notify at hour. All-day events use their contextual Notify at time in the stored event time zone. Existing account defaults and item times are preserved.
+
+The local API saves event edits and their reminder choices in one transaction. The existing database trigger refreshes the event’s delivery pointer. This refinement did not require a migration or a change to the deployed Cron job. The revised default message wording is available in the shared source and local API. Live remote notifications still use the deployed Edge payload. Native Android presentation and physical scheduled receipt remain device checks.

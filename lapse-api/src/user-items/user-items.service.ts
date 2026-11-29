@@ -116,17 +116,35 @@ export class UserItemsService {
         throw new NotFoundException('Category not found');
       if (!itemName) throw new BadRequestException('Enter an item name');
     }
-    const [row] = await this.db<UserItemRow>('user_items')
-      .insert({
-        user_id: userId,
-        mi_id: dto.miId ?? null,
-        mc_id: mcId!,
-        item_name: itemName!,
-        notes,
-        notification_message: notificationMessage,
-        ...schedule,
-      })
-      .returning('id');
+    const insert = (db: Knex) =>
+      db<UserItemRow>('user_items')
+        .insert({
+          user_id: userId,
+          mi_id: dto.miId ?? null,
+          mc_id: mcId!,
+          item_name: itemName!,
+          notes,
+          notification_message: notificationMessage,
+          ...schedule,
+        })
+        .returning('id');
+    const reminders = dto.reminderTimes;
+    const [row] =
+      reminders == null
+        ? await insert(this.db)
+        : await this.db.transaction(async (t) => {
+            const rows = await insert(t);
+            await t('notification_item_preferences').insert({
+              user_id: userId,
+              item_id: rows[0].id,
+              mode: reminders.length ? 'OVERRIDE' : 'DISABLED',
+              offsets: JSON.stringify(reminders),
+            });
+            await t('notification_preferences')
+              .where('user_id', userId)
+              .update({ next_check_at: t.fn.now(), item_cursor: null });
+            return rows;
+          });
     return this.findOne(userId, row.id, zone);
   }
   preview(dto: CreateUserItemDto, zone: string) {

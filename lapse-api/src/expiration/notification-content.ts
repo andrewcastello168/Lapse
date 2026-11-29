@@ -1,5 +1,15 @@
 import { CalendarError } from './calendar.ts';
 
+const noticeDate = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+export function notificationDate(date: string) {
+  return noticeDate.format(new Date(`${date}T00:00:00Z`));
+}
+
 export function plainText(
   value: string | null | undefined,
   limit: number,
@@ -37,8 +47,12 @@ export function notificationContent(
     plainText(item.notification_message, 300, 1200) ??
     (event
       ? occurrence
-      : `Due ${occurrence}` +
-        (transport === 'local' ? ` · ${offset} days to go` : ''));
+      : `Due ${notificationDate(occurrence)}` +
+        (transport !== 'local'
+          ? ''
+          : offset === 0
+            ? ' · Today'
+            : ` · ${offset} ${offset === 1 ? 'day' : 'days'} to go`));
   // Deliberately select these fields. Private notes/location/URLs never enter a push.
   return { title, body };
 }

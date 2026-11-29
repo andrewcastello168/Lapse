@@ -117,6 +117,7 @@ export type ItemInput = {
   renewalMode?: RenewalMode;
   resetConfirmation?: boolean;
   expectedRenewedThrough?: string;
+  reminderTimes?: number[];
 };
 export type EventInput = {
   startDate: string;
@@ -158,6 +159,7 @@ export type EventItem = Pick<
   item_kind: "EVENT";
   version: string | number;
   schedule_revision: number;
+  reminder_times?: number[] | null;
   expiry_type: "ONCE" | "RECURRING";
   event: {
     start_date: string;
@@ -193,5 +195,5 @@ export type EventItemInput = {
   notes?: string | null;
   notificationMessage?: string | null;
   expectedVersion?: number;
-  reminderTimes?: number[];
+  reminderTimes?: number[] | null;
 };

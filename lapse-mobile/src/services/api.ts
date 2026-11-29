@@ -442,13 +442,8 @@ export const api = {
     request<TrackedItem>(`/v2/user-items/${encodeURIComponent(id)}`, {
       headers: timezone ? { "X-Timezone": timezone } : {},
     }),
-  catalogCategories: async () => {
-    const [a, b] = await Promise.all([
-      request<Category[]>("/categories"),
-      request<Category[]>("/v2/catalog?kind=EVENT"),
-    ]);
-    return [...new Map([...a, ...b].map((c) => [String(c.id), c])).values()];
-  },
+  catalogCategories: () =>
+    request<Category[]>("/categories?includeEvents=true"),
   eventCategories: () => request<Category[]>("/v2/catalog?kind=EVENT"),
   eventTemplates: (categoryId: number | string) =>
     request<MasterItem[]>(`/v2/catalog?kind=EVENT&categoryId=${categoryId}`),

@@ -10,6 +10,7 @@ describe('CategoriesService', () => {
       where: vi.fn().mockReturnThis(),
       leftJoin: vi.fn().mockReturnThis(),
       modify: vi.fn().mockReturnThis(),
+      orderByRaw: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockResolvedValue([]),
     };
     const db = vi.fn().mockReturnValue(q);

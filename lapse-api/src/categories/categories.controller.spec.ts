@@ -9,5 +9,8 @@ describe('CategoriesController', () => {
       service as unknown as CategoriesService,
     );
     expect(await controller.findAll()).toEqual(rows);
+    expect(service.findAll).toHaveBeenLastCalledWith('EXPIRATION');
+    expect(await controller.findAll(true)).toEqual(rows);
+    expect(service.findAll).toHaveBeenLastCalledWith('ALL');
   });
 });

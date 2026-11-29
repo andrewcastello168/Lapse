@@ -8,11 +8,11 @@ import { usePreferences } from "@/context/preferences";
 const articles = [
   [
     "Events and all-day schedules",
-    "Choose Event in Add, then a category and template or custom event. Select the original start, timezone and optional end. Once-only events end without creating new dates. Recurring events keep their original anchor and calculate current and next occurrences. An event without an end is a point in time. All-day end dates are inclusive. Timed events keep their elapsed duration through clock changes; all-day events keep their calendar-day span.",
+    "Choose Event in Add, then a category and template or custom event. Pick a date and time, or turn on All day. New events follow your device’s time zone. Existing events keep their saved time zone when you travel. Find the optional end date and time zone controls under Advanced options.",
   ],
   [
     "Event reminder times",
-    "Timed events use minutes before the start: at event time, 5, 15, 30, 60 or 1440 minutes, or up to ten custom offsets. The default is 15 minutes. All-day events use days before the date and the event?s reminder clock, default 09:00 on the day. Event timezones stay pinned when you travel. Choose the later repeated clock time explicitly if needed; nonexistent initial clocks must be adjusted. Delivery depends on OS power settings and network availability.",
+    "Timed reminders count back from the event’s start. For example, a five-minute reminder for a 9:05 event is due at 9:00. All-day reminders use the selected days and the event’s Notify at time. Open Reminders on an item to use your default, choose several reminders, or choose None.",
   ],
   [
     "Notes and notification messages",
@@ -44,7 +44,7 @@ const articles = [
   ],
   [
     "Reminders and notification permissions",
-    "Allow OS notifications in Settings. Default server offsets are 7 days, 1 day and day-of at 09:00. Set global offsets/time or item-specific inherit, override or disable. Existing single-offset preferences are preserved. Server push needs configured credentials and a native build; local reminders continue until registration succeeds. Hourly delivery is approximate. Two-hour catch-up avoids stale floods. Device power settings and connectivity affect delivery.",
+    "In Settings, open Notifications to set defaults for Events and Expirations. New accounts start with 15 minutes before events and one day before expirations. Open Expirations to choose a Notify at hour. Under Device, use Notification permission to manage access on this device. Your device’s power settings and internet connection can affect when pushes arrive.",
   ],
   [
     "Timezone and travel",

@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { Linking, Platform, Pressable, Switch, View } from "react-native";
+import { Platform, Pressable, Switch, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Check, ChevronRight, UserRound } from "lucide-react-native";
 import Constants from "expo-constants";
@@ -9,10 +9,8 @@ import { useAuth } from "@/context/auth";
 import { usePreferences, type Mode } from "@/context/preferences";
 import { useLocalNotifications } from "@/context/notifications";
 import { api } from "@/services/api";
-import { checkDeliveryStatus } from "@/services/push-device";
-import { BottomSheet } from "@/components/bottom-sheet";
-import { SelectionRow } from "@/components/selection-row";
 import { ReminderPicker } from "@/components/reminder-picker";
+import { hourClock } from "@/utils/item-dates";
 import {
   timezoneCatalogue,
   searchTimezones,
@@ -23,17 +21,22 @@ const titles: Record<string, string> = {
   edit: "Edit profile",
   password: "Change password",
   notifications: "Notifications",
-  reminder: "Default reminder",
   appearance: "Appearance",
   timezone: "Timezone",
   about: "About Lapse",
 };
 export default function Settings() {
-  const { section = "profile" } = useLocalSearchParams<{ section?: string }>();
+  const params = useLocalSearchParams<{ section?: string }>();
+  const section =
+    params.section === "reminder"
+      ? "notifications"
+      : (params.section ?? "profile");
   const prefs = usePreferences();
   const c = prefs.colors;
   const { user, updateUser, signOut } = useAuth();
   const notifications = useLocalNotifications();
+  const permissionAllowed = notifications.permission === "granted";
+  const permissionUnavailable = notifications.permission === "unsupported";
   const [name, setName] = useState(user?.name ?? "");
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
@@ -42,9 +45,6 @@ export default function Settings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [showTime, setShowTime] = useState(false);
-  const [checkingDelivery, setCheckingDelivery] = useState(false);
-  const [deliveryMessage, setDeliveryMessage] = useState("");
   const [zoneLimit, setZoneLimit] = useState(50);
   const back = () =>
     router.canGoBack() ? router.back() : router.replace("/(tabs)/preferences");
@@ -79,6 +79,19 @@ export default function Settings() {
   const matches = useMemo(
     () => searchTimezones(supported, search),
     [supported, search],
+  );
+  const heading = (label: string) => (
+    <Text
+      accessibilityRole="header"
+      style={{
+        color: c.text,
+        fontSize: 17,
+        fontWeight: "700",
+        marginBottom: 7,
+      }}
+    >
+      {label}
+    </Text>
   );
   const row = (
     label: string,
@@ -220,275 +233,107 @@ export default function Settings() {
         </View>
       ) : null}
       {section === "notifications" ? (
-        <>
-          {__DEV__ ? (
+        <View style={{ gap: 24, paddingTop: 14 }}>
+          <View>
             <View
               style={{
-                marginTop: 20,
-                padding: 14,
-                borderWidth: 1,
-                borderColor: c.border,
-                borderRadius: 14,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                minHeight: 52,
               }}
             >
-              <Text style={{ color: c.muted, fontSize: 12 }}>
-                Development tools
-              </Text>
-              <Button
-                title={
-                  notifications.testing
-                    ? "Sending test push..."
-                    : "Send test push notification"
-                }
-                disabled={notifications.testing}
-                onPress={() => void notifications.testPush()}
-              />
-              <Text style={{ color: c.muted, lineHeight: 22, marginTop: 10 }}>
-                Use an Android Development Build on your physical device. This
-                sends one remote push through Supabase Edge and Expo; it does
-                not enable scheduled reminders.
-              </Text>
-              {notifications.testMessage ? (
-                <Text
-                  accessibilityRole="alert"
-                  style={{ color: c.text, lineHeight: 22, marginVertical: 12 }}
-                >
-                  {notifications.testMessage}
-                </Text>
-              ) : null}
-              <Button
-                title={
-                  checkingDelivery
-                    ? "Checking delivery..."
-                    : "Check delivery status"
-                }
-                disabled={checkingDelivery || notifications.syncing}
-                onPress={async () => {
-                  setCheckingDelivery(true);
-                  setDeliveryMessage("");
-                  try {
-                    const result = await checkDeliveryStatus();
-                    setDeliveryMessage(
-                      `Server configured: ${result.serverConfigured ? "yes" : "no"}. ` +
-                        `Test receipt recorded: ${result.receiptRecorded ? "yes" : "no"}. ` +
-                        `Remote handoff saved: ${result.handoffSaved ? "yes" : "no"}. ` +
-                        `Local Lapse reminders queued: ${result.localQueueCount}.`,
-                    );
-                  } catch (reason) {
-                    setDeliveryMessage(
-                      reason instanceof Error
-                        ? reason.message
-                        : "Unable to check delivery status.",
-                    );
-                  } finally {
-                    setCheckingDelivery(false);
-                  }
+              <Text style={{ flex: 1, color: c.text }}>Push notifications</Text>
+              <Switch
+                accessibilityLabel="Push notifications"
+                value={prefs.remindersEnabled}
+                trackColor={{ true: c.accent, false: c.border }}
+                onValueChange={(enabled) => {
+                  prefs.update({ remindersEnabled: enabled });
+                  if (enabled && notifications.permission === "undetermined")
+                    void notifications.requestPermission();
                 }}
               />
-              {deliveryMessage ? (
-                <Text
-                  accessibilityRole="alert"
-                  style={{ color: c.text, lineHeight: 22, marginTop: 12 }}
-                >
-                  {deliveryMessage}
-                </Text>
-              ) : null}
             </View>
-          ) : null}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 16,
-              marginTop: 24,
-              paddingVertical: 14,
-            }}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 16, fontWeight: "600", color: c.text }}>
-                Expiration reminders
-              </Text>
-              <Text
-                style={{
-                  color: c.muted,
-                  fontSize: 13,
-                  lineHeight: 20,
-                  marginTop: 7,
-                }}
-              >
-                A gentle reminder before your important dates.
-              </Text>
-            </View>
-            <Switch
-              accessibilityLabel="Expiration reminders"
-              value={prefs.remindersEnabled}
-              trackColor={{ true: c.accent, false: c.border }}
-              onValueChange={(value) => {
-                prefs.update({ remindersEnabled: value });
-                if (value) void notifications.requestPermission();
-              }}
+          </View>
+          <View>
+            {heading("Default Reminders")}
+            <ReminderPicker
+              label="Events"
+              title="Event reminders"
+              kind="minutes"
+              value={prefs.eventReminderMinutes}
+              onChange={(value) =>
+                prefs.update({ eventReminderMinutes: value ?? [] })
+              }
+            />
+            <ReminderPicker
+              label="Expirations"
+              title="Expiration reminders"
+              kind="days"
+              value={prefs.reminderOffsets}
+              time={hourClock(prefs.reminderHour)}
+              onChange={(value, time) =>
+                prefs.update({
+                  reminderOffsets: value ?? [],
+                  reminderHour: time
+                    ? Number(time.slice(0, 2))
+                    : prefs.reminderHour,
+                })
+              }
             />
           </View>
-          <Text
-            style={{
-              color: c.muted,
-              fontSize: 13,
-              lineHeight: 22,
-              marginVertical: 20,
-            }}
-          >
-            {notifications.permission === "unsupported"
-              ? "Notifications are not available in this version on this device."
-              : notifications.permission === "granted"
-                ? "Notifications are allowed on this device."
-                : notifications.permission === "denied"
-                  ? "Notifications are blocked in device settings."
-                  : "Allow notifications to receive reminders on this device."}
-          </Text>
-          {notifications.permission === "undetermined" ? (
-            <Button
-              title="Allow notifications"
-              onPress={() => void notifications.requestPermission()}
-            />
-          ) : notifications.permission === "denied" ? (
-            <Button
-              title="Open device settings"
-              onPress={() => void Linking.openSettings()}
-            />
-          ) : null}
-          {row("Default reminder", "Events and expirations", () =>
-            router.push("/settings?section=reminder"),
-          )}
-          {row("Notification inbox", "", () => router.push("/notifications"))}
-          <Text
-            style={{
-              color: c.muted,
-              fontSize: 12,
-              lineHeight: 20,
-              marginTop: 24,
-            }}
-          >
-            Choose when you’d like to be reminded. Your device’s notification
-            and battery settings can affect when reminders appear.
-          </Text>
-          {notifications.syncing ? (
-            <Text style={{ color: c.accentDark, marginTop: 16 }}>
-              Retrying connection…
-            </Text>
-          ) : null}
-          {notifications.error ? (
-            <>
-              <Text style={{ color: c.danger, marginVertical: 16 }}>
-                {notifications.error}
-              </Text>
-              <Button
-                title="Retry reminder sync"
-                onPress={() => void notifications.sync()}
+          <View style={{ gap: 12 }}>
+            {heading("Device")}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                minHeight: 52,
+              }}
+            >
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={{ color: c.text }}>Notification permission</Text>
+                <Text style={{ color: c.muted, fontSize: 13 }}>
+                  {permissionUnavailable
+                    ? "Unavailable on this device"
+                    : permissionAllowed
+                      ? "Allowed"
+                      : "Not allowed"}
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel="Notification permission"
+                accessibilityHint={
+                  notifications.permission === "undetermined"
+                    ? "Requests notification permission"
+                    : "Opens device settings"
+                }
+                value={permissionAllowed}
+                disabled={permissionUnavailable}
+                trackColor={{ true: c.accent, false: c.border }}
+                onValueChange={() => void notifications.managePermission()}
               />
-            </>
-          ) : null}
-        </>
-      ) : null}
-      {section === "reminder" ? (
-        <>
-          <ReminderPicker
-            label="Event reminders"
-            kind="minutes"
-            value={prefs.eventReminderMinutes}
-            defaultLabel=""
-            onChange={(value) =>
-              prefs.update({ eventReminderMinutes: value ?? [] })
-            }
-          />
-          <ReminderPicker
-            label="All-day event reminders"
-            kind="days"
-            onDay="On the event day"
-            value={prefs.allDayReminderDays}
-            defaultLabel=""
-            onChange={(value) =>
-              prefs.update({ allDayReminderDays: value ?? [] })
-            }
-          />
-          <ReminderPicker
-            label="Expiration reminders"
-            kind="days"
-            value={prefs.reminderOffsets}
-            defaultLabel=""
-            onChange={(value) => prefs.update({ reminderOffsets: value ?? [] })}
-          />
-          <Text
-            style={{
-              color: c.text,
-              fontWeight: "600",
-              fontSize: 14,
-              marginTop: 26,
-              marginBottom: 10,
-            }}
-          >
-            Delivery time
-          </Text>
-          {row(
-            "Reminder time",
-            `${String(prefs.reminderHour).padStart(2, "0")}:00`,
-            () => setShowTime(true),
-          )}
-          {row(
-            "Timezone",
-            prefs.timezoneMode === "automatic"
-              ? "Device time zone"
-              : (prefs.timezone.split("/").at(-1)?.replaceAll("_", " ") ??
-                  "Local time"),
-            () => router.push("/settings?section=timezone"),
-          )}
-          <Text style={{ color: c.muted, lineHeight: 20, marginTop: 12 }}>
-            Changes are saved on this device automatically.
-          </Text>
-          {notifications.syncing ? (
-            <Text style={{ color: c.muted, marginTop: 12 }}>
-              Retrying connection…
-            </Text>
-          ) : null}
-          {notifications.error ? (
-            <>
-              <Text
-                accessibilityRole="alert"
-                style={{ color: c.danger, marginTop: 12 }}
-              >
-                {notifications.error}
-              </Text>
-              <Button
-                title="Retry reminder sync"
-                variant="secondary"
-                onPress={() => void notifications.sync()}
-              />
-            </>
-          ) : null}
-          <BottomSheet visible={showTime} onClose={() => setShowTime(false)}>
-            <Text style={{ color: c.text, fontSize: 20, fontWeight: "600" }}>
-              Reminder time
-            </Text>
-            <Text style={{ color: c.muted, marginVertical: 10 }}>
-              {prefs.timezone.replaceAll("_", " ")}
-            </Text>
-            {Array.from({ length: 24 }, (_, hour) => (
-              <SelectionRow
-                key={hour}
-                label={`${String(hour).padStart(2, "0")}:00`}
-                selected={prefs.reminderHour === hour}
-                onPress={() => {
-                  prefs.update({ reminderHour: hour });
-                  setShowTime(false);
-                }}
-              />
-            ))}
-            <Button
-              title="Cancel"
-              variant="secondary"
-              onPress={() => setShowTime(false)}
-            />
-          </BottomSheet>
-        </>
+            </View>
+            {notifications.error ? (
+              <>
+                <Text
+                  accessibilityRole="alert"
+                  style={{ color: c.danger, lineHeight: 21 }}
+                >
+                  {notifications.error}
+                </Text>
+                <Button
+                  title="Retry reminder connection"
+                  variant="secondary"
+                  disabled={notifications.syncing}
+                  onPress={() => void notifications.sync()}
+                />
+              </>
+            ) : null}
+          </View>
+        </View>
       ) : null}
       {section === "appearance" ? (
         <View style={{ marginTop: 20 }}>

@@ -7,17 +7,30 @@ import { StorageImage } from "./storage-image";
 import { Feedback } from "./feedback";
 import { ConfirmSheet } from "./confirm-sheet";
 import { EventFields, eventDraft, eventInput } from "./event-fields";
-import { EventReminders } from "./event-reminders";
-import { ItemContentFields } from "./item-content-fields";
+import { ReminderPicker, reminderSummary } from "./reminder-picker";
+import {
+  ItemContentFields,
+  NotificationMessageInput,
+} from "./item-content-fields";
 import { usePreferences } from "@/context/preferences";
 import { api, ApiError, refreshItemReads } from "@/services/api";
 import { isEvent, type EventItem } from "@/types/models";
-import { formatDate, intervalLabel } from "@/utils/item-dates";
+import {
+  clockDate,
+  formatDate,
+  formatDateTime,
+  formatTime,
+  intervalLabel,
+} from "@/utils/item-dates";
 export function EventDetailsScreen({ initial }: { initial: EventItem }) {
-  const { colors: c } = usePreferences();
+  const prefs = usePreferences();
+  const c = prefs.colors;
   const [item, setItem] = useState(initial),
     [draft, setDraft] = useState(() => eventDraft(initial)),
     [name, setName] = useState(initial.item_name);
+  const [reminderTimes, setReminderTimes] = useState<number[] | null>(
+    initial.reminder_times ?? null,
+  );
   const [content, setContent] = useState({
     notes: initial.notes ?? "",
     notificationMessage: initial.notification_message ?? "",
@@ -36,6 +49,7 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
     setItem(v);
     setDraft(eventDraft(v));
     setName(v.item_name);
+    setReminderTimes(v.reminder_times ?? null);
     setContent({
       notes: v.notes ?? "",
       notificationMessage: v.notification_message ?? "",
@@ -109,6 +123,11 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
         ...content,
         itemName: name.trim(),
         expectedVersion: Number(item.version),
+        ...(JSON.stringify(reminderTimes) !==
+          JSON.stringify(item.reminder_times ?? null) ||
+        draft.event.allDay !== item.event.all_day
+          ? { reminderTimes }
+          : {}),
       });
       fill(v);
       setEditing(false);
@@ -174,11 +193,9 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
     </View>
   );
   const stamp = (instant: string) =>
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone: item.event.timezone,
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(new Date(instant));
+    formatDateTime(instant, item.event.timezone);
+  const reminderDefault = (allDay: boolean) =>
+    allDay ? prefs.allDayReminderDays : prefs.eventReminderMinutes;
   return (
     <Screen
       title={editing ? "Edit event" : "Event"}
@@ -253,8 +270,39 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
             onChangeText={setName}
             maxLength={100}
           />
-          <EventFields value={draft} onChange={setDraft} />
-          <ItemContentFields value={content} onChange={setContent} />
+          <EventFields
+            value={draft}
+            onChange={(next) => {
+              if (next.event.allDay !== draft.event.allDay)
+                setReminderTimes(
+                  next.event.allDay === item.event.all_day
+                    ? (item.reminder_times ?? null)
+                    : null,
+                );
+              setDraft(next);
+            }}
+            advancedContent={
+              <NotificationMessageInput
+                value={content.notificationMessage}
+                onChange={(notificationMessage) =>
+                  setContent({ ...content, notificationMessage })
+                }
+              />
+            }
+          >
+            <ReminderPicker
+              value={reminderTimes}
+              onChange={setReminderTimes}
+              kind={draft.event.allDay ? "days" : "minutes"}
+              onDay="On the event day"
+              defaults={reminderDefault(draft.event.allDay)}
+            />
+            <ItemContentFields
+              value={content}
+              onChange={setContent}
+              notesOnly
+            />
+          </EventFields>
         </>
       ) : (
         <>
@@ -277,7 +325,7 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
             ? line(
                 "Next occurrence",
                 item.event.all_day
-                  ? formatDate(item.next_occurrence.startDate) + " ? All day"
+                  ? formatDate(item.next_occurrence.startDate) + " · All day"
                   : stamp(item.next_occurrence.startsAt),
               )
             : null}
@@ -286,11 +334,16 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
               {item.current_occurrences.length} occurrences currently overlap.
             </Text>
           ) : null}
-          {line(
-            "Event time zone",
-            item.event.timezone.split("/").at(-1)?.replaceAll("_", " ") ??
-              "Local time",
-          )}
+          {!item.event.all_day &&
+          occurrence &&
+          formatTime(new Date(occurrence.startsAt), item.event.timezone) !==
+            formatTime(new Date(occurrence.startsAt))
+            ? line(
+                "Event time zone",
+                item.event.timezone.split("/").at(-1)?.replaceAll("_", " ") ??
+                  "Local time",
+              )
+            : null}
           {line(
             "Repeats",
             item.expiry_type === "ONCE"
@@ -307,7 +360,9 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
                 formatDate(item.event.start_date) +
                   (item.event.all_day
                     ? " · All day"
-                    : " · " + item.event.start_time?.slice(0, 5)),
+                    : item.event.start_time
+                      ? " · " + formatTime(clockDate(item.event.start_time))
+                      : ""),
               )
             : null}
           {item.event.location ? line("Location", item.event.location) : null}
@@ -331,11 +386,15 @@ export function EventDetailsScreen({ initial }: { initial: EventItem }) {
           {item.notification_message
             ? line("Notification message", item.notification_message)
             : null}
-          <EventReminders
-            key={String(item.event.all_day)}
-            id={item.id}
-            allDay={item.event.all_day}
-          />
+          {line(
+            "Reminders",
+            (item.reminder_times == null ? "Default · " : "") +
+              reminderSummary(
+                item.reminder_times ?? reminderDefault(item.event.all_day),
+                item.event.all_day ? "days" : "minutes",
+                "On the event day",
+              ),
+          )}
           <View style={{ marginTop: 32 }}>
             <Button
               title="Delete event"

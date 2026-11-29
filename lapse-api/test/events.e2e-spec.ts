@@ -133,6 +133,39 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
       ).toMatchObject({ n: '40' });
       await request(app.getHttpServer()).get('/v2/user-items').expect(401);
     });
+    it('sorts Others last on every category catalog and lists shared categories once', async () => {
+      const names = async (path: string) => {
+        const response = await auth('get', path).expect(200);
+        return response.body.map((row: { name: string }) => row.name);
+      };
+      const expirations = [
+        'Identity',
+        'Legal',
+        'Subscription',
+        'Vehicle',
+        'Finance',
+        'Insurance',
+        'Membership',
+        'Property',
+        'Travel',
+        'Others',
+      ];
+      expect(await names('/categories')).toEqual(expirations);
+      expect(await names('/v2/catalog?kind=EXPIRATION')).toEqual(expirations);
+      expect(await names('/v2/catalog?kind=EVENT')).toEqual([
+        'Travel',
+        'Work',
+        'Personal',
+        'Others',
+      ]);
+      expect(await names('/categories?includeEvents=true')).toEqual([
+        ...expirations.slice(0, -1),
+        'Work',
+        'Personal',
+        'Others',
+      ]);
+      await auth('get', '/categories?includeEvents=invalid').expect(400);
+    });
     it('persists shared content on predefined and custom expirations without changing renewals', async () => {
       const result = await auth('post', '/user-items')
         .send({
@@ -140,6 +173,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
           itemName: 'Permit',
           expiryType: 'RECURRING',
           expiryDate: '2025-02-01',
+          reminderTimes: [1, 7],
           recurrenceMonths: 1,
           renewalMode: 'MANUAL',
           notes: 'Private',
@@ -147,6 +181,10 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         })
         .expect(201);
       expiryId = result.body.id;
+      const rule = await auth('get', '/notifications/items/' + expiryId).expect(
+        200,
+      );
+      expect(rule.body).toMatchObject({ mode: 'OVERRIDE', offsets: [1, 7] });
       expect(result.body.notes).toBe('Private');
       await auth('post', '/user-items/' + expiryId + '/renew')
         .send({
@@ -173,6 +211,70 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         .send({ notificationMessage: 'x'.repeat(301) })
         .expect(400);
       await auth('get', '/user-items/' + expiryId, other).expect(404);
+    });
+    it('saves an event and its reminders together, refreshing the existing delivery pointer', async () => {
+      const base = eventBody();
+      const { body: item } = await auth('post', '/v2/user-items')
+        .send({ ...base, reminderTimes: [5, 60] })
+        .expect(201);
+      expect(item.reminder_times).toEqual([5, 60]);
+      const query = () =>
+        db('notification_item_preferences').where('item_id', item.id).first();
+      const before = await query();
+      await auth('patch', '/v2/user-items/' + item.id, other)
+        .send({ expectedVersion: Number(item.version), reminderTimes: [] })
+        .expect(404);
+      await auth('patch', '/v2/user-items/' + item.id)
+        .send({
+          expectedVersion: Number(item.version),
+          itemName: 'Must roll back',
+          reminderTimes: [-1],
+        })
+        .expect(400);
+      expect(await query()).toEqual(before);
+      const { body: allDay } = await auth('patch', '/v2/user-items/' + item.id)
+        .send({
+          expectedVersion: Number(item.version),
+          event: {
+            allDay: true,
+            startDate: base.event.startDate,
+            timezone: base.event.timezone,
+            reminderTime: '09:30',
+          },
+          reminderTimes: [1, 7],
+        })
+        .expect(200);
+      expect(allDay.item_name).toBe(base.itemName);
+      expect(allDay.reminder_times).toEqual([1, 7]);
+      expect(allDay.event.all_day_reminder_time).toBe('09:30:00');
+      const dayRule = await query();
+      expect(Number(dayRule.cache_generation)).toBeGreaterThan(
+        Number(before.cache_generation),
+      );
+      expect(dayRule.next_due_at).toBeInstanceOf(Date);
+      expect(dayRule.event_offsets).toEqual([
+        { unit: 'DAY', value: 1 },
+        { unit: 'DAY', value: 7 },
+      ]);
+      const { body: disabled } = await auth(
+        'patch',
+        '/v2/user-items/' + item.id,
+      )
+        .send({ expectedVersion: Number(allDay.version), reminderTimes: [] })
+        .expect(200);
+      expect(disabled.reminder_times).toEqual([]);
+      const { body: inherited } = await auth(
+        'patch',
+        '/v2/user-items/' + item.id,
+      )
+        .send({
+          expectedVersion: Number(disabled.version),
+          reminderTimes: null,
+        })
+        .expect(200);
+      expect(inherited.reminder_times).toBeNull();
+      expect(inherited.event.all_day_reminder_time).toBe('09:30:00');
+      await auth('delete', '/v2/user-items/' + item.id).expect(200);
     });
     it('creates an anchored event atomically and isolates legacy CRUD and ownership', async () => {
       const result = await auth('post', '/v2/user-items')

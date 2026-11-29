@@ -9,10 +9,12 @@ import { StorageImage } from "@/components/storage-image";
 import { usePreferences } from "@/context/preferences";
 import { useLocalNotifications } from "@/context/notifications";
 import { useTrackedItems } from "@/hooks/use-tracked-items";
+import { formatDate, formatDateTime } from "@/utils/item-dates";
 export default function NotificationsScreen() {
   const { colors: c } = usePreferences();
   const local = useLocalNotifications();
   const { items, loading, error, reload } = useTrackedItems();
+  const itemsById = new Map(items.map((item) => [item.id, item]));
   const attention = items
     .filter((item): item is UserItem => !isEvent(item))
     .filter((item) =>
@@ -23,7 +25,7 @@ export default function NotificationsScreen() {
     .sort((a, b) => (a.days_remaining ?? 0) - (b.days_remaining ?? 0));
   return (
     <Screen
-      title={`Notifications (${local.unread} unread)`}
+      title="Notifications"
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/(tabs)")
       }
@@ -42,7 +44,9 @@ export default function NotificationsScreen() {
         }}
       >
         <Bell color={c.accentDark} size={20} />
-        <Text style={{ color: c.accentDark, fontSize: 13, flex: 1 }}>
+        <Text
+          style={{ color: c.accentDark, fontSize: 15, lineHeight: 21, flex: 1 }}
+        >
           Manage reminders and permissions
         </Text>
         <ChevronRight size={17} color={c.accentDark} />
@@ -104,7 +108,7 @@ export default function NotificationsScreen() {
                     : item.days_remaining === 0
                       ? "Due today"
                       : "Expires in " + item.days_remaining + " days"}{" "}
-                  · {item.effective_expiry_date}
+                  · {formatDate(item.effective_expiry_date)}
                 </Text>
               </View>
             </Pressable>
@@ -124,22 +128,38 @@ export default function NotificationsScreen() {
           >
             Recent reminders
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void local.markAllRead()}
-            style={{ padding: 14 }}
-          >
-            <Text style={{ color: c.accentDark }}>Mark all read</Text>
-          </Pressable>
+          {local.unread ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void local.markAllRead()}
+              style={{
+                minHeight: 44,
+                justifyContent: "center",
+                alignSelf: "flex-start",
+                paddingHorizontal: 6,
+              }}
+            >
+              <Text style={{ color: c.accentDark }}>Mark all read</Text>
+            </Pressable>
+          ) : null}
           {local.inbox.map((entry) => {
-            const item = items.find((row) => row.id === entry.itemId);
+            const item = itemsById.get(entry.itemId);
+            const timestamp = formatDateTime(entry.date);
             return (
               <Pressable
                 key={entry.id}
                 accessibilityRole="button"
+                accessibilityLabel={[
+                  entry.read ? "Read" : "Unread",
+                  entry.title,
+                  entry.body,
+                  timestamp,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
                 onPress={() => {
                   void local.markRead(entry.id);
-                  if (!entry.itemId || !item) return;
+                  if (!entry.itemId || (!item && !loading && !error)) return;
                   router.push({
                     pathname: "/item/[id]",
                     params: { id: entry.itemId },
@@ -147,44 +167,60 @@ export default function NotificationsScreen() {
                 }}
                 style={{
                   flexDirection: "row",
-                  alignItems: "center",
+                  alignItems: "flex-start",
                   gap: 12,
-                  paddingVertical: 16,
-                  borderBottomWidth: 0.5,
+                  padding: 14,
+                  marginBottom: 10,
+                  borderWidth: 1,
+                  borderRadius: 16,
                   borderColor: c.border,
+                  backgroundColor: c.surface,
                 }}
               >
-                <StorageImage
-                  uri={item?.image_url}
-                  fallbackUri={item?.category_image_url}
-                  size={42}
-                />
-                <View style={{ flex: 1, gap: 6 }}>
+                <View
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: 12,
+                    backgroundColor: c.accentTint,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Bell size={22} color={c.accentDark} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
                   <Text
                     style={{
                       color: c.text,
-                      fontSize: 14,
-                      fontWeight: entry.read ? "400" : "600",
+                      fontSize: 16,
+                      lineHeight: 23,
+                      fontWeight: entry.read ? "500" : "700",
                     }}
                   >
                     {entry.title}
                   </Text>
+                  {entry.body ? (
+                    <Text
+                      style={{ color: c.text, fontSize: 14, lineHeight: 21 }}
+                    >
+                      {entry.body}
+                    </Text>
+                  ) : null}
                   <Text
                     style={{ color: c.muted, fontSize: 12, lineHeight: 18 }}
                   >
-                    {entry.body}
-                  </Text>
-                  <Text style={{ color: c.muted, fontSize: 11 }}>
-                    {new Date(entry.date).toLocaleString()}
+                    {timestamp}
                   </Text>
                 </View>
                 {!entry.read ? (
                   <View
                     style={{
-                      height: 6,
-                      width: 6,
-                      borderRadius: 3,
-                      backgroundColor: c.accent,
+                      height: 8,
+                      width: 8,
+                      borderRadius: 4,
+                      marginTop: 8,
+                      backgroundColor: c.accentDark,
                     }}
                   />
                 ) : null}

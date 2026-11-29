@@ -14,7 +14,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { OmitType, PartialType } from '@nestjs/mapped-types';
+import { PartialType } from '@nestjs/mapped-types';
 
 export class EventDetailsDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/) startDate!: string;
@@ -62,11 +62,9 @@ export class CreateTrackedItemDto {
   @IsArray()
   @ArrayMaxSize(10)
   @IsInt({ each: true })
-  reminderTimes?: number[];
+  reminderTimes?: number[] | null;
 }
-export class UpdateTrackedItemDto extends PartialType(
-  OmitType(CreateTrackedItemDto, ['reminderTimes'] as const),
-) {
+export class UpdateTrackedItemDto extends PartialType(CreateTrackedItemDto) {
   @IsOptional() @IsInt() @Min(1) expectedVersion?: number;
   @IsOptional() @IsBoolean() resetConfirmation?: boolean;
   @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) expectedRenewedThrough?: string;

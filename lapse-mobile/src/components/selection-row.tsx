@@ -3,9 +3,6 @@ import { Check } from "lucide-react-native";
 import { Text } from "./typography";
 import { useThemeColors } from "@/context/preferences";
 
-export const offsetLabel = (n: number) =>
-  n === 0 ? "On the due date" : `${n} ${n === 1 ? "day" : "days"} before`;
-
 export function SelectionRow({
   label,
   description,

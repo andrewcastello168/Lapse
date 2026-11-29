@@ -15,10 +15,12 @@ export function BottomSheet({
   visible,
   onClose,
   children,
+  footer,
 }: {
   visible: boolean;
   onClose: () => void;
   children: ReactNode;
+  footer?: ReactNode;
 }) {
   const c = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -60,11 +62,25 @@ export function BottomSheet({
               padding: 20,
               paddingLeft: 20 + insets.left,
               paddingRight: 20 + insets.right,
-              paddingBottom: Math.max(insets.bottom, 16) + 12,
+              paddingBottom: footer ? 16 : Math.max(insets.bottom, 16) + 12,
             }}
           >
             {children}
           </ScrollView>
+          {footer ? (
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderColor: c.border,
+                paddingTop: 12,
+                paddingLeft: 20 + insets.left,
+                paddingRight: 20 + insets.right,
+                paddingBottom: Math.max(insets.bottom, 16),
+              }}
+            >
+              {footer}
+            </View>
+          ) : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>

@@ -610,7 +610,9 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
           </>
         )}
       </ConfirmSheet>
-      {item && !editing && item.expiry_type !== "NEVER" ? (
+      {item &&
+      item.expiry_type !== "NEVER" &&
+      (!editing || draft.expiryType !== "NEVER") ? (
         <ItemReminders id={id} />
       ) : null}
     </Screen>

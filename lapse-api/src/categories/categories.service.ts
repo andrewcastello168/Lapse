@@ -11,8 +11,7 @@ export class CategoriesService {
     private readonly db: Knex,
   ) {}
 
-  // GET /categories
-  async findAll() {
+  async findAll(kind: 'EXPIRATION' | 'EVENT' | 'ALL' = 'EXPIRATION') {
     const rows = await this.db<{
       id: number;
       name: string;
@@ -24,9 +23,14 @@ export class CategoriesService {
         this.db('master_category_item_types as t')
           .select('t.mc_id')
           .whereRaw('t.mc_id=master_categories.id')
-          .where('t.item_kind', 'EXPIRATION')
+          .modify((query) => {
+            if (kind !== 'ALL') query.where('t.item_kind', kind);
+          })
           .where('t.is_active', true),
       )
+      .orderByRaw('CASE WHEN lower(btrim(name)) = ? THEN 1 ELSE 0 END', [
+        'others',
+      ])
       .orderBy('id');
     return Promise.all(rows.map(withImages));
   }

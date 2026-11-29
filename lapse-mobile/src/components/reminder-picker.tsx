@@ -2,197 +2,268 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { ChevronRight } from "lucide-react-native";
 import { useThemeColors } from "@/context/preferences";
+import { clockDate, formatTime } from "@/utils/item-dates";
 import { BottomSheet } from "./bottom-sheet";
+import { ClockInput } from "./clock-input";
 import { SelectionRow } from "./selection-row";
 import { Text } from "./typography";
 import { Button, Input } from "./ui";
 
-const minutes = [0, 5, 10, 15, 30, 60, 120, 1440];
-const days = [0, 1, 3, 7, 14, 30];
-export function reminderLabel(
-  value: number,
-  kind: "minutes" | "days",
+type Kind = "minutes" | "days";
+const minuteOptions = [0, 5, 10, 15, 30, 60, 120, 1440, 10080];
+const dayOptions = [0, 1, 3, 7, 14, 30];
+const minuteUnits = [
+  [1, "minute"],
+  [60, "hour"],
+  [1440, "day"],
+  [10080, "week"],
+] as const;
+const dayUnits = [
+  [1, "day"],
+  [7, "week"],
+] as const;
+const normalize = (values: number[]) =>
+  [...new Set(values)].sort((a, b) => a - b);
+const same = (a: number[] | null, b: number[] | null) =>
+  a === b ||
+  (a !== null && b !== null && normalize(a).join() === normalize(b).join());
+
+function reminderAmount(value: number, kind: Kind) {
+  const units = kind === "minutes" ? minuteUnits : dayUnits;
+  const [size, name] = [...units]
+    .reverse()
+    .find(([size]) => value % size === 0)!;
+  const amount = value / size;
+  return `${amount} ${name}${amount === 1 ? "" : "s"}`;
+}
+
+function reminderLabel(value: number, kind: Kind, onDay: string) {
+  if (value === 0) return kind === "minutes" ? "At the time of event" : onDay;
+  return reminderAmount(value, kind) + " before";
+}
+
+export function reminderSummary(
+  values: number[],
+  kind: Kind,
   onDay = "On expiration day",
 ) {
-  if (value === 0) return kind === "minutes" ? "At the time of event" : onDay;
-  const units =
-    kind === "minutes"
-      ? ([
-          [10080, "week"],
-          [1440, "day"],
-          [60, "hour"],
-          [1, "minute"],
-        ] as const)
-      : ([
-          [7, "week"],
-          [1, "day"],
-        ] as const);
-  const [size, unit] = units.find(([size]) => value % size === 0)!;
-  const amount = value / size;
-  return `${amount} ${unit}${amount === 1 ? "" : "s"} before`;
+  if (!values.length) return "None";
+  const offsets = normalize(values).filter((value) => value > 0);
+  return [
+    values.includes(0) ? reminderLabel(0, kind, onDay) : "",
+    offsets.length
+      ? offsets.map((value) => reminderAmount(value, kind)).join(", ") +
+        " before"
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function ReminderPicker({
   value,
   onChange,
   kind,
-  label = "Reminder",
-  onDay,
-  defaultLabel = "Use default",
+  label = "Reminders",
+  title = label,
+  onDay = "On expiration day",
+  defaults,
+  time,
+  disabled = false,
 }: {
   value: number[] | null;
-  onChange: (value: number[] | null) => void;
-  kind: "minutes" | "days";
+  onChange: (values: number[] | null, time: string | undefined) => void;
+  kind: Kind;
   label?: string;
+  title?: string;
   onDay?: string;
-  defaultLabel?: string;
+  defaults?: number[];
+  time?: string;
+  disabled?: boolean;
 }) {
   const c = useThemeColors();
-  const [choice, setChoice] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<number[] | null>(null);
+  const [draftTime, setDraftTime] = useState(time);
   const [custom, setCustom] = useState(false);
-  const [text, setText] = useState("");
+  const [amount, setAmount] = useState("");
   const [factor, setFactor] = useState(1);
-  const entries = value?.length ? value : [null];
-  const presets = kind === "minutes" ? minutes : days;
-  const open = (index: number) => {
-    setCustom(false);
-    setText("");
-    setFactor(1);
-    setChoice(index);
+  const presets = kind === "minutes" ? minuteOptions : dayOptions;
+  const customValues = (draft ?? []).filter(
+    (value) => !presets.includes(value),
+  );
+  const options = normalize([...presets, ...customValues]);
+  const offset = Number(amount) * factor;
+  const valid = offset > 0 && offset <= (kind === "minutes" ? 525600 : 365);
+  const defaultSummary =
+    defaults === undefined ? "" : reminderSummary(defaults, kind, onDay);
+  const summary =
+    value === null
+      ? `Default · ${defaultSummary}`
+      : reminderSummary(value, kind, onDay);
+  const selection = draft ?? [];
+  const save = () => {
+    if (!same(value, draft) || time !== draftTime) onChange(draft, draftTime);
+    setOpen(false);
   };
-  const select = (next: number | "none" | "default" | "remove") => {
-    const values = [...(value ?? [])];
-    if (next === "default") onChange(null);
-    else if (next === "none") onChange([]);
-    else if (next === "remove") onChange(values.filter((_, i) => i !== choice));
-    else {
-      values[choice ?? 0] = next;
-      onChange([...new Set(values)]);
-    }
-    setChoice(null);
-  };
-  const amount = Number(text) * factor;
-  const valid = amount > 0 && amount <= (kind === "minutes" ? 525600 : 365);
   return (
-    <View style={{ gap: 8, marginVertical: 10 }}>
-      <Text style={{ color: c.text, fontWeight: "600" }}>{label}</Text>
-      {entries.map((entry, index) => (
-        <Pressable
-          key={index}
-          accessibilityRole="button"
-          onPress={() => open(index)}
-          style={{
-            minHeight: 48,
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            borderWidth: 1,
-            borderColor: c.border,
-            borderRadius: 12,
-            padding: 12,
-          }}
-        >
-          <Text style={{ flex: 1, color: c.text }}>
-            {entry === null
-              ? value === null
-                ? defaultLabel
-                : "None"
-              : reminderLabel(entry, kind, onDay)}
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityValue={{ text: summary }}
+        disabled={disabled}
+        onPress={() => {
+          setDraft(value);
+          setDraftTime(time);
+          setCustom(false);
+          setOpen(true);
+        }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          minHeight: 58,
+          gap: 12,
+          borderWidth: 1,
+          borderColor: c.border,
+          borderRadius: 12,
+          padding: 12,
+          marginVertical: 6,
+          opacity: disabled ? 0.55 : 1,
+        }}
+      >
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={{ color: c.text, fontWeight: "600" }}>{label}</Text>
+          <Text style={{ color: c.muted, fontSize: 13, lineHeight: 19 }}>
+            {summary}
+            {time && value?.length ? " · " + formatTime(clockDate(time)) : ""}
           </Text>
-          <ChevronRight color={c.muted} size={17} />
-        </Pressable>
-      ))}
-      {!!value?.length && value.length < 10 ? (
-        <Button
-          title="Add reminder"
-          variant="secondary"
-          onPress={() => open(value.length)}
-        />
-      ) : null}
-      <BottomSheet visible={choice !== null} onClose={() => setChoice(null)}>
+        </View>
+        <ChevronRight color={c.muted} size={18} />
+      </Pressable>
+      <BottomSheet
+        visible={open}
+        onClose={() => setOpen(false)}
+        footer={
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <View style={{ flexGrow: 1 }}>
+              <Button
+                title={custom ? "Back" : "Cancel"}
+                variant="secondary"
+                onPress={() => (custom ? setCustom(false) : setOpen(false))}
+              />
+            </View>
+            <View style={{ flexGrow: 1 }}>
+              <Button
+                title={custom ? "Add reminder" : "Save"}
+                disabled={custom && !valid}
+                onPress={
+                  custom
+                    ? () => {
+                        setDraft(normalize([...selection, offset]));
+                        setCustom(false);
+                      }
+                    : save
+                }
+              />
+            </View>
+          </View>
+        }
+      >
         <Text
+          accessibilityRole="header"
           style={{
             color: c.text,
             fontSize: 20,
             fontWeight: "700",
-            marginBottom: 10,
+            marginBottom: 12,
           }}
         >
-          {label}
+          {custom ? "Custom reminder" : title}
         </Text>
         {custom ? (
           <>
             <Input
-              label="Amount"
-              value={text}
+              label="How many?"
+              value={amount}
               keyboardType="number-pad"
               maxLength={6}
-              onChangeText={(value) => setText(value.replace(/\D/g, ""))}
+              onChangeText={(text) => setAmount(text.replace(/\D/g, ""))}
             />
-            {(kind === "minutes"
-              ? ([
-                  [1, "Minutes"],
-                  [60, "Hours"],
-                  [1440, "Days"],
-                  [10080, "Weeks"],
-                ] as const)
-              : ([
-                  [1, "Days"],
-                  [7, "Weeks"],
-                ] as const)
-            ).map(([size, unit]) => (
-              <SelectionRow
-                key={unit}
-                label={unit}
-                selected={size === factor}
-                onPress={() => setFactor(size)}
-              />
-            ))}
-            <Button
-              title="Use reminder"
-              disabled={!valid}
-              onPress={() => select(amount)}
-            />
+            {(kind === "minutes" ? minuteUnits : dayUnits).map(
+              ([size, name]) => (
+                <SelectionRow
+                  key={size}
+                  label={name[0].toUpperCase() + name.slice(1) + "s"}
+                  selected={factor === size}
+                  onPress={() => setFactor(size)}
+                />
+              ),
+            )}
+            <Text style={{ color: c.muted, marginTop: 12 }}>
+              {valid
+                ? reminderLabel(offset, kind, onDay)
+                : "Choose a time up to one year before."}
+            </Text>
           </>
         ) : (
           <>
-            {choice === 0 && defaultLabel ? (
+            {defaults !== undefined ? (
               <SelectionRow
-                label={defaultLabel}
-                selected={value === null}
-                onPress={() => select("default")}
+                label="Use default"
+                description={defaultSummary}
+                selected={draft === null}
+                onPress={() => setDraft(null)}
               />
             ) : null}
-            {choice === 0 ? (
+            <SelectionRow
+              label="None"
+              selected={draft?.length === 0}
+              onPress={() => setDraft([])}
+            />
+            {options.map((option) => (
               <SelectionRow
-                label="None"
-                selected={value?.length === 0}
-                onPress={() => select("none")}
-              />
-            ) : null}
-            {presets.map((number) => (
-              <SelectionRow
-                key={number}
-                label={reminderLabel(number, kind, onDay)}
-                selected={number === value?.[choice ?? -1]}
-                onPress={() => select(number)}
+                key={option}
+                label={reminderLabel(option, kind, onDay)}
+                multiple
+                selected={selection.includes(option)}
+                disabled={selection.length >= 10 && !selection.includes(option)}
+                onPress={() =>
+                  setDraft(
+                    selection.includes(option)
+                      ? selection.filter((entry) => entry !== option)
+                      : normalize([...selection, option]),
+                  )
+                }
               />
             ))}
-            <SelectionRow
-              label="Custom"
-              selected={false}
-              onPress={() => setCustom(true)}
+            <Button
+              title="Custom reminder"
+              variant="secondary"
+              disabled={selection.length >= 10}
+              onPress={() => {
+                setAmount("");
+                setFactor(1);
+                setCustom(true);
+              }}
             />
-            {choice !== null && value && choice < value.length && (
-              <SelectionRow
-                label="Remove this reminder"
-                selected={false}
-                onPress={() => select("remove")}
-              />
-            )}
+            {draftTime !== undefined ? (
+              <View style={{ marginTop: 18 }}>
+                <ClockInput
+                  label="Notify at"
+                  value={draftTime}
+                  onChange={setDraftTime}
+                  wholeHour
+                />
+                <Text style={{ color: c.muted, lineHeight: 19 }}>
+                  Choose the hour of day to receive expiration reminders.
+                  Reminders arrive on the hour.
+                </Text>
+              </View>
+            ) : null}
           </>
         )}
       </BottomSheet>
-    </View>
+    </>
   );
 }

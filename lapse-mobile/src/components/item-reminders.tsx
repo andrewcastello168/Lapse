@@ -5,15 +5,9 @@ import { Button } from "./ui";
 import { ReminderPicker } from "./reminder-picker";
 import { api } from "@/services/api";
 import { usePreferences } from "@/context/preferences";
-const keyOf = (v: { mode: string; offsets: number[] }) =>
-  JSON.stringify([
-    v.mode,
-    v.mode === "OVERRIDE" ? [...v.offsets].sort((a, b) => a - b) : [],
-  ]);
 export function ItemReminders({ id }: { id: string }) {
-  const { colors: c } = usePreferences();
-  const [value, setValue] = useState({ mode: "INHERIT", offsets: [7, 1, 0] });
-  const [saved, setSaved] = useState("");
+  const { colors: c, reminderOffsets } = usePreferences();
+  const [value, setValue] = useState<number[] | null | undefined>(undefined);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -25,12 +19,13 @@ export function ItemReminders({ id }: { id: string }) {
       .itemNotificationPreferences(id)
       .then((result) => {
         if (!active) return;
-        const next = {
-          mode: result.mode,
-          offsets: result.offsets.length ? result.offsets : [7, 1, 0],
-        };
-        setValue(next);
-        setSaved(keyOf(next));
+        setValue(
+          result.mode === "INHERIT"
+            ? null
+            : result.mode === "OVERRIDE"
+              ? result.offsets
+              : [],
+        );
       })
       .catch(() => {
         if (active)
@@ -45,15 +40,22 @@ export function ItemReminders({ id }: { id: string }) {
       active = false;
     };
   }, [id, retry]);
-  const dirty = keyOf(value) !== saved;
-  async function save() {
+  async function save(offsets: number[] | null) {
     if (lock.current) return;
     lock.current = true;
+    setValue(offsets);
     setBusy(true);
     setError("");
     try {
-      await api.saveItemNotificationPreferences(id, value);
-      setSaved(keyOf(value));
+      await api.saveItemNotificationPreferences(id, {
+        mode:
+          offsets === null
+            ? "INHERIT"
+            : offsets.length
+              ? "OVERRIDE"
+              : "DISABLED",
+        offsets: offsets ?? [],
+      });
     } catch {
       setError(
         "Unable to save item reminders. Your choices are kept; please retry.",
@@ -72,52 +74,21 @@ export function ItemReminders({ id }: { id: string }) {
         borderColor: c.border,
       }}
     >
-      <Text style={{ color: c.text, fontSize: 16, fontWeight: "600" }}>
-        Item reminders
-      </Text>
       {loading ? (
         <ActivityIndicator
           accessibilityLabel="Loading item reminders"
           color={c.accent}
         />
       ) : null}
-      {saved ? (
-        <>
-          <ReminderPicker
-            label="Reminder times"
-            kind="days"
-            value={
-              value.mode === "INHERIT"
-                ? null
-                : value.mode === "DISABLED"
-                  ? []
-                  : value.offsets
-            }
-            onChange={(offsets) =>
-              setValue({
-                mode:
-                  offsets === null
-                    ? "INHERIT"
-                    : offsets.length
-                      ? "OVERRIDE"
-                      : "DISABLED",
-                offsets: offsets ?? [],
-              })
-            }
-          />
-          <Button
-            title={
-              busy
-                ? "Saving…"
-                : dirty
-                  ? "Save item reminders"
-                  : "Reminders saved"
-            }
-            variant="secondary"
-            disabled={busy || loading || !dirty}
-            onPress={() => void save()}
-          />
-        </>
+      {value !== undefined ? (
+        <ReminderPicker
+          kind="days"
+          title="Expiration reminders"
+          value={value}
+          defaults={reminderOffsets}
+          disabled={busy}
+          onChange={(offsets) => void save(offsets)}
+        />
       ) : null}
       {error ? (
         <>
@@ -127,7 +98,7 @@ export function ItemReminders({ id }: { id: string }) {
           >
             {error}
           </Text>
-          {!saved ? (
+          {value === undefined ? (
             <Button
               title="Retry"
               variant="secondary"
@@ -138,7 +109,13 @@ export function ItemReminders({ id }: { id: string }) {
                 setRetry((n) => n + 1);
               }}
             />
-          ) : null}
+          ) : (
+            <Button
+              title="Retry saving"
+              variant="secondary"
+              onPress={() => void save(value)}
+            />
+          )}
         </>
       ) : null}
     </View>

@@ -9,9 +9,10 @@ import { TrackedTimelineService } from './tracked-timeline.service.js';
 import { TrackedTimelineController } from './tracked-timeline.controller.js';
 import { TimelineService } from '../timeline/timeline.service.js';
 import { TrackedItemsService } from './tracked-items.service.js';
+import { CategoriesModule } from '../categories/categories.module.js';
 
 @Module({
-  imports: [AuthModule, DatabaseModule],
+  imports: [AuthModule, DatabaseModule, CategoriesModule],
   controllers: [
     UserItemsController,
     TrackedItemsController,

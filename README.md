@@ -52,6 +52,8 @@ Set `EXPO_PUBLIC_PRODUCTION_API_URL` to the stable deployed NestJS origin for `p
 ### Images
 App branding belongs in `lapse-mobile/assets/images/`. The bucket stores category and master-item images; database records hold `image_path`, API responses expose `image_url`. UI mockups belong under `docs/design/`, not runtime assets.
 
+Category lists share API ordering, with Others last and the remaining categories in catalog ID order. Home, Items, and the category list get both item types with one `/categories?includeEvents=true` request. Creation and editing use the appropriate item-type catalog.
+
 ## Documentation
 - [Agent guidelines](AGENTS.md)
 - [Product requirements](docs/REQUIREMENTS.md)

@@ -1,5 +1,8 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
   IsEnum,
   IsInt,
   IsNotEmpty,
@@ -65,4 +68,12 @@ export class CreateUserItemDto {
   @IsOptional() @IsEnum(RenewalMode) renewalMode?: RenewalMode;
   @IsOptional() @IsString() @MaxLength(4000) notes?: string | null;
   @IsOptional() @IsString() @MaxLength(300) notificationMessage?: string | null;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(365, { each: true })
+  reminderTimes?: number[];
 }

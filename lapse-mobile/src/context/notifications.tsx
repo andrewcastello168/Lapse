@@ -2,7 +2,6 @@ import Constants from "expo-constants";
 import { readLocal, writeLocal } from "@/utils/local";
 import {
   registerPush,
-  sendTestPush,
   NotificationProtocolError,
   setScheduledHandoff,
 } from "@/services/push-device";
@@ -14,10 +13,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Linking, Platform } from "react-native";
 import { router } from "expo-router";
 import { useAuth } from "@/context/auth";
 import { usePreferences } from "@/context/preferences";
+import { NotificationBanner } from "@/components/notification-banner";
 import { api, ApiError, getSession, subscribeItems } from "@/services/api";
 import {
   inboxEntry,
@@ -37,12 +37,10 @@ const Context = createContext({
   inbox: [] as InboxEntry[],
   sync: async () => {},
   requestPermission: async () => {},
+  managePermission: async () => {},
   markRead: async (_id: string) => {},
   markAllRead: async () => {},
   unread: 0,
-  testing: false,
-  testMessage: "",
-  testPush: async () => {},
 });
 export function NotificationsProvider({
   children,
@@ -59,12 +57,18 @@ export function NotificationsProvider({
 function DeviceNotifications({ children }: { children: React.ReactNode }) {
   const { user, initializing } = useAuth();
   const prefs = usePreferences();
-  const [testing, setTesting] = useState(false);
-  const [testMessage, setTestMessage] = useState("");
   const [status, setStatus] = useState<Permission>("undetermined");
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
+  const [banner, setBanner] = useState<InboxEntry | null>(null);
+  const lastBanner = useRef<string | undefined>(undefined);
+  const openedDeviceSettings = useRef(false);
+  useEffect(() => {
+    if (!banner) return;
+    const timeout = setTimeout(() => setBanner(null), 12000);
+    return () => clearTimeout(timeout);
+  }, [banner]);
   const remoteHydrated = useRef(false);
   const inboxRef = useRef<InboxEntry[]>([]);
   const merge = useCallback(
@@ -389,7 +393,11 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     });
     let lastForeground = 0;
     const app = AppState.addEventListener("change", (state) => {
-      if (state === "active" && Date.now() - lastForeground > 15000) {
+      if (
+        state === "active" &&
+        (openedDeviceSettings.current || Date.now() - lastForeground > 15000)
+      ) {
+        openedDeviceSettings.current = false;
         lastForeground = Date.now();
         void enqueue("foreground");
       }
@@ -429,24 +437,42 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
       Constants.executionEnvironment === "storeClient"
     )
       return;
+    const belongsToAccount = (entry: InboxEntry) =>
+      entry.id.startsWith(user.id + ":") ||
+      entry.id.startsWith("evt:" + user.id + ":");
     Notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-        shouldShowBanner: true,
-        shouldShowList: true,
-      }),
+      handleNotification: async (notification) => {
+        const entry = inboxEntry(notification);
+        return {
+          shouldPlaySound: true,
+          shouldSetBadge: false,
+          shouldShowBanner: !(
+            AppState.currentState === "active" &&
+            entry &&
+            belongsToAccount(entry)
+          ),
+          shouldShowList: true,
+        };
+      },
     });
     const received = Notifications.addNotificationReceivedListener(
       (notification) => {
         const entry = inboxEntry(notification);
-        if (entry) void merge(entry);
+        if (entry && belongsToAccount(entry)) {
+          void merge(entry);
+          if (
+            AppState.currentState === "active" &&
+            lastBanner.current !== entry.id
+          ) {
+            lastBanner.current = entry.id;
+            setBanner(entry);
+          }
+        }
         if (
           user &&
           notification.request.content.data?.test === true &&
           entry?.id.startsWith(user.id + ":")
         ) {
-          setTestMessage("Remote push received on this device.");
           void writeLocal(`lapse.push.verified.${user.id}`, "received").catch(
             () => {},
           );
@@ -462,7 +488,6 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
           entry.id.startsWith("evt:" + user.id + ":"))
       ) {
         if (response.notification.request.content.data?.test === true) {
-          setTestMessage("Remote push opened on this device.");
           void writeLocal(`lapse.push.verified.${user.id}`, "received").catch(
             () => {},
           );
@@ -488,6 +513,7 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     return () => {
       received.remove();
       response.remove();
+      Notifications.setNotificationHandler(null);
     };
   }, [merge, user, initializing]);
   const requestPermission = async () => {
@@ -497,6 +523,23 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     } catch {
       setError(
         "Unable to enable notifications. Check device settings and use a matching native build",
+      );
+    }
+  };
+  const managePermission = async () => {
+    if (status === "unsupported") return;
+    if (status === "undetermined") {
+      await requestPermission();
+      return;
+    }
+    openedDeviceSettings.current = true;
+    try {
+      await Linking.openSettings();
+    } catch {
+      openedDeviceSettings.current = false;
+      Alert.alert(
+        "Device settings",
+        "Open your device settings to change notification access for Lapse.",
       );
     }
   };
@@ -518,36 +561,12 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     <Context.Provider
       value={{
         permission: status,
-        testing,
-        testMessage,
-        testPush: async () => {
-          if (testing) return;
-          setTesting(true);
-          setTestMessage(
-            "Registering this device and submitting one remote test...",
-          );
-          try {
-            const result = await sendTestPush();
-            setTestMessage((current) =>
-              current.startsWith("Remote push received")
-                ? current
-                : (result.message ?? "Test submitted; check your device."),
-            );
-          } catch (reason) {
-            setTestMessage(
-              reason instanceof Error
-                ? reason.message
-                : "Unable to test remote push. Please retry.",
-            );
-          } finally {
-            setTesting(false);
-          }
-        },
         error,
         syncing,
         inbox,
         sync,
         requestPermission,
+        managePermission,
         markRead,
         unread: inbox.filter((row) => !row.read).length,
         markAllRead: async () => {
@@ -568,6 +587,22 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      {banner ? (
+        <NotificationBanner
+          entry={banner}
+          onDismiss={() => setBanner(null)}
+          onOpen={() => {
+            setBanner(null);
+            void markRead(banner.id);
+            if (banner.itemId)
+              router.push({
+                pathname: "/item/[id]",
+                params: { id: banner.itemId },
+              });
+            else router.push("/notifications");
+          }}
+        />
+      ) : null}
     </Context.Provider>
   );
 }

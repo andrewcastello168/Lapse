@@ -11,7 +11,11 @@ import {
   timezone,
   type CalendarItem,
 } from './calendar.ts';
-import { notificationContent, plainText } from './notification-content.ts';
+import {
+  notificationContent,
+  notificationDate,
+  plainText,
+} from './notification-content.ts';
 
 export type EventDetails = {
   start_date: string;
@@ -395,9 +399,7 @@ export function eventReminders(
             Date.parse(scheduledAt) + 10 * 60000,
           );
       if (expires < fromMs) continue;
-      const label = item.event.all_day
-        ? `${row.startDate} · All day · ${item.event.timezone}`
-        : `${row.startDate} ${item.event.start_time!.slice(0, 5)} · ${item.event.timezone}`;
+      const label = `${notificationDate(row.startDate)} · ${item.event.all_day ? 'All day' : item.event.start_time!.slice(0, 5)}`;
       plans.push({
         id: eventReminderKey(item, row, offset),
         index: row.index,

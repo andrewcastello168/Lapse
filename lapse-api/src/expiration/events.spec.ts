@@ -223,6 +223,25 @@ describe('event reminder plans and private content', () => {
     );
     expect(plans[0].scheduledAt).toBe('2025-02-02T02:30:00.000Z');
   });
+  it('subtracts minute and hour reminders from the actual event start', () => {
+    const item = build(
+      { startTime: '21:05', endDate: null, endTime: null },
+      false,
+    );
+    const plans = eventReminders(
+      item,
+      [
+        { unit: 'MINUTE', value: 5 },
+        { unit: 'MINUTE', value: 60 },
+      ],
+      Date.parse('2025-02-03T13:00:00Z'),
+      Date.parse('2025-02-03T14:05:00Z'),
+    );
+    expect(plans.map(({ scheduledAt }) => scheduledAt)).toEqual([
+      '2025-02-03T13:05:00.000Z',
+      '2025-02-03T14:00:00.000Z',
+    ]);
+  });
   it('bounds catch-up instead of sending stale minute reminders', () => {
     const item = build({}, false),
       start = Date.parse('2025-02-03T02:00:00Z');

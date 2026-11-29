@@ -99,9 +99,44 @@ export class TrackedItemsService {
     });
   }
   async findOne(userId: string, id: string, zone = 'UTC') {
-    const row = await this.query(userId).where('ui.id', id).first();
+    const row = await this.query(userId)
+      .leftJoin('notification_item_preferences as p', function () {
+        this.on('p.item_id', 'ui.id').andOn('p.user_id', 'ui.user_id');
+      })
+      .select(
+        this.db.raw(`CASE
+        WHEN ui.item_kind = 'EVENT' AND p.mode = 'OVERRIDE' THEN
+          (SELECT jsonb_agg(offset_rule->'value') FROM jsonb_array_elements(p.event_offsets) AS offset_rule)
+        WHEN ui.item_kind = 'EVENT' AND p.mode = 'DISABLED' THEN '[]'::jsonb
+        ELSE NULL END AS reminder_times`),
+      )
+      .where('ui.id', id)
+      .first();
     if (!row) throw new NotFoundException('Item not found');
     return this.present(row, zone);
+  }
+  private async saveEventReminders(
+    t: Knex.Transaction,
+    userId: string,
+    id: string,
+    allDay: boolean,
+    times: number[] | null,
+  ) {
+    const offsets = times?.length
+      ? validateEventOffsets(
+          times.map((value) => ({ unit: allDay ? 'DAY' : 'MINUTE', value })),
+          allDay,
+        )
+      : [];
+    const rule = {
+      mode:
+        times === null ? 'INHERIT' : offsets.length ? 'OVERRIDE' : 'DISABLED',
+      event_offsets: JSON.stringify(offsets),
+    };
+    await t('notification_item_preferences')
+      .insert({ item_id: id, user_id: userId, offsets: '[]', ...rule })
+      .onConflict('item_id')
+      .merge(rule);
   }
   async rows(userId: string, query: TrackedQueryDto = new TrackedQueryDto()) {
     const rows = await this.query(userId, false)
@@ -184,6 +219,11 @@ export class TrackedItemsService {
       throw new BadRequestException(
         'Expiration items cannot contain event fields',
       );
+    const reminders = dto.reminderTimes;
+    if (reminders?.some((value) => value < 0 || value > 365))
+      throw new BadRequestException(
+        'Choose reminders up to one year before expiration',
+      );
     return {
       miId: dto.miId,
       mcId: dto.mcId,
@@ -194,6 +234,7 @@ export class TrackedItemsService {
       recurrenceDays: dto.recurrenceDays,
       notes: dto.notes,
       notificationMessage: dto.notificationMessage,
+      reminderTimes: reminders == null ? undefined : [...new Set(reminders)],
       expiryType: dto.expiryType as ExpiryType,
       renewalMode: dto.renewalMode as RenewalMode | undefined,
     };
@@ -236,16 +277,6 @@ export class TrackedItemsService {
       event = eventDetails(dto.event!);
     const notes = plainText(dto.notes, 4000),
       message = plainText(dto.notificationMessage, 300, 1200);
-    const reminderTimes = dto.reminderTimes;
-    const reminderOffsets = reminderTimes?.length
-      ? validateEventOffsets(
-          reminderTimes.map((value) => ({
-            unit: event.all_day ? 'DAY' : 'MINUTE',
-            value,
-          })),
-          event.all_day,
-        )
-      : [];
     const id = await this.db.transaction(async (t) => {
       let mcId = dto.mcId,
         name = plainText(dto.itemName, 100);
@@ -288,21 +319,14 @@ export class TrackedItemsService {
         })
         .returning('id');
       await t('user_item_events').insert({ item_id: row.id, ...event });
-      if (reminderTimes != null) {
-        const reminder = {
-          mode: reminderOffsets.length ? 'OVERRIDE' : 'DISABLED',
-          event_offsets: JSON.stringify(reminderOffsets),
-        };
-        await t('notification_item_preferences')
-          .insert({
-            item_id: row.id,
-            user_id: userId,
-            offsets: '[]',
-            ...reminder,
-          })
-          .onConflict('item_id')
-          .merge(reminder);
-      }
+      if (dto.reminderTimes != null)
+        await this.saveEventReminders(
+          t,
+          userId,
+          row.id,
+          event.all_day,
+          dto.reminderTimes,
+        );
       return row.id as string;
     });
     return this.findOne(userId, id, zone);
@@ -320,9 +344,13 @@ export class TrackedItemsService {
     if (dto.miId !== undefined)
       throw new BadRequestException('Template identity cannot be changed');
     if (row.item_kind === 'EXPIRATION') {
-      if (dto.event !== undefined || dto.repeatMode !== undefined)
+      if (
+        dto.event !== undefined ||
+        dto.repeatMode !== undefined ||
+        dto.reminderTimes !== undefined
+      )
         throw new BadRequestException(
-          'Expiration items cannot contain event fields',
+          'Use expiration item settings for expiration reminders',
         );
       return this.expirations.update(
         userId,
@@ -429,10 +457,14 @@ export class TrackedItemsService {
         });
       if (dto.event)
         await t('user_item_events').where('item_id', id).update(event);
-      if (prior.all_day !== event.all_day)
-        await t('notification_item_preferences')
-          .where('item_id', id)
-          .update({ mode: 'INHERIT', event_offsets: '[]' });
+      if (dto.reminderTimes !== undefined || prior.all_day !== event.all_day)
+        await this.saveEventReminders(
+          t,
+          userId,
+          id,
+          event.all_day,
+          dto.reminderTimes ?? null,
+        );
     });
     return this.findOne(userId, id, zone);
   }

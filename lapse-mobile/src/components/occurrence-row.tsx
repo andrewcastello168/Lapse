@@ -2,11 +2,36 @@ import { router } from "expo-router";
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/typography";
 import { StorageImage } from "@/components/storage-image";
-import { useThemeColors } from "@/context/preferences";
-import { formatDate } from "@/utils/item-dates";
+import { usePreferences } from "@/context/preferences";
+import { formatDate, formatTime } from "@/utils/item-dates";
 import type { TimelineOccurrence } from "@/types/models";
-export function OccurrenceRow({ event }: { event: TimelineOccurrence }) {
-  const c = useThemeColors();
+export function OccurrenceRow({
+  event,
+  showDate = true,
+}: {
+  event: TimelineOccurrence;
+  showDate?: boolean;
+}) {
+  const { colors: c, timezone } = usePreferences();
+  const when = [
+    showDate || event.itemKind !== "EVENT"
+      ? formatDate(event.occurrenceDate)
+      : "",
+    event.itemKind === "EVENT"
+      ? event.allDay
+        ? "All day"
+        : event.startsAt
+          ? formatTime(new Date(event.startsAt), timezone)
+          : ""
+      : "",
+    event.projected
+      ? "Projection"
+      : event.renewalMode === "MANUAL"
+        ? "Manual renewal"
+        : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Pressable
       accessibilityRole="button"
@@ -35,26 +60,7 @@ export function OccurrenceRow({ event }: { event: TimelineOccurrence }) {
         <Text style={{ color: c.text, fontSize: 15, fontWeight: "600" }}>
           {event.itemName}
         </Text>
-        <Text style={{ color: c.muted, fontSize: 12 }}>
-          {event.itemKind === "EVENT"
-            ? event.allDay
-              ? formatDate(event.occurrenceDate) + " ? All day"
-              : event.startsAt
-                ? new Intl.DateTimeFormat("en-GB", {
-                    timeZone: event.timezone,
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }).format(new Date(event.startsAt)) +
-                  " ? " +
-                  event.timezone
-                : formatDate(event.occurrenceDate)
-            : formatDate(event.occurrenceDate)}
-          {event.projected
-            ? " · Projection"
-            : event.renewalMode === "MANUAL"
-              ? " · Manual renewal"
-              : ""}
-        </Text>
+        <Text style={{ color: c.muted, fontSize: 12 }}>{when}</Text>
       </View>
     </Pressable>
   );

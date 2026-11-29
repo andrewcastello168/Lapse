@@ -1,6 +1,6 @@
 import { GuideTarget } from "@/components/guidance";
-import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { router } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
 import { Image, Pressable, ScrollView, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Bell, ChevronRight } from "lucide-react-native";
@@ -11,7 +11,14 @@ import { StorageImage } from "@/components/storage-image";
 import { usePreferences } from "@/context/preferences";
 import { useAuth } from "@/context/auth";
 import { api } from "@/services/api";
-import type { Category, TimelinePage, UserItem } from "@/types/models";
+import { useTrackedItems } from "@/hooks/use-tracked-items";
+import { dateInZone, dateOnly, parseDate } from "@/utils/item-dates";
+import {
+  isEvent,
+  type TrackedItem,
+  type Category,
+  type UserItem,
+} from "@/types/models";
 export const windows = [
   ["7D", "7D"],
   ["30D", "30D"],
@@ -24,67 +31,70 @@ export default function Home() {
   const { colors: c, timezone } = usePreferences();
   const { user } = useAuth();
   const [window, setWindow] = useState("3M");
-  const [items, setItems] = useState<UserItem[]>([]);
+  const { items, loading, error, reload } = useTrackedItems();
   const [categories, setCategories] = useState<Category[]>([]);
-  const [range, setRange] = useState<TimelinePage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      setLoading(true);
-      setError("");
-      Promise.all([
-        api.userItems(timezone),
-        api.categories(),
-        window === "All"
-          ? Promise.resolve(null)
-          : api.timeline(undefined, undefined, window, timezone),
-      ])
-        .then(([tracked, catalog, timeline]) => {
-          if (active) {
-            setItems(tracked);
-            setCategories(catalog);
-            setRange(timeline);
-          }
-        })
-        .catch((reason) => {
-          if (active)
-            setError(
-              reason instanceof Error
-                ? reason.message
-                : "Unable to load your dashboard",
-            );
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-      return () => {
-        active = false;
-      };
-      // Retry intentionally restarts the focused request.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [window, timezone, retry]),
-  );
-  const sorted = [...items].sort((a, b) =>
-    (a.effective_expiry_date ?? "9999").localeCompare(
-      b.effective_expiry_date ?? "9999",
-    ),
-  );
+  useEffect(() => {
+    let active = true;
+    void api
+      .catalogCategories()
+      .then((rows) => {
+        if (active) setCategories(rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+  const today = dateInZone(timezone);
+  const upcoming = useMemo(() => {
+    const limit = parseDate(today)!;
+    const amount = Number.parseInt(window, 10);
+    if (window.endsWith("D")) limit.setDate(limit.getDate() + amount);
+    if (window.endsWith("M")) {
+      const day = limit.getDate();
+      limit.setDate(1);
+      limit.setMonth(limit.getMonth() + amount);
+      limit.setDate(
+        Math.min(
+          day,
+          new Date(limit.getFullYear(), limit.getMonth() + 1, 0).getDate(),
+        ),
+      );
+    }
+    const end = window === "All" ? "9999" : dateOnly(limit);
+    return items
+      .flatMap<{ item: TrackedItem; date: string; time: string }>((item) => {
+        if (!isEvent(item)) {
+          const date = item.effective_expiry_date;
+          return date && item.expiration_status !== "OVERDUE" && date <= end
+            ? [{ item, date, time: "" }]
+            : [];
+        }
+        const next = item.current_occurrences.at(-1) ?? item.next_occurrence;
+        if (!next || item.event_status === "ENDED") return [];
+        const date = item.event.all_day
+          ? next.startDate
+          : dateInZone(timezone, new Date(next.startsAt));
+        return date <= end
+          ? [{ item, date, time: item.event.all_day ? "" : next.startsAt }]
+          : [];
+      })
+      .sort(
+        (a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time),
+      );
+  }, [items, today, timezone, window]);
+  const sorted = items
+    .filter((item): item is UserItem => !isEvent(item))
+    .sort((a, b) =>
+      (a.effective_expiry_date ?? "9999").localeCompare(
+        b.effective_expiry_date ?? "9999",
+      ),
+    );
   const overdue = sorted.filter((item) => item.expiration_status === "OVERDUE");
-  const upcoming = sorted.filter((item) =>
-    window === "All"
-      ? item.expiration_status !== "OVERDUE"
-      : item.days_remaining !== null &&
-        item.days_remaining >= 0 &&
-        !!range &&
-        item.effective_expiry_date! <= range.to,
-  );
-  const attention = items.filter((item) =>
+  const attention = sorted.filter((item) =>
     ["OVERDUE", "DUE_TODAY", "EXPIRING_SOON"].includes(item.expiration_status),
   ).length;
-  const open = (item: UserItem) =>
+  const open = (item: TrackedItem) =>
     router.push({ pathname: "/item/[id]", params: { id: item.id } });
   const hour = Number(
     new Intl.DateTimeFormat("en-GB", {
@@ -181,12 +191,8 @@ export default function Home() {
           ))}
         </View>
       </GuideTarget>
-      <Feedback
-        loading={loading}
-        error={error}
-        retry={() => setRetry((n) => n + 1)}
-      />
-      {!loading && !error ? (
+      <Feedback loading={loading} error={error} retry={reload} />
+      {!loading && (!error || items.length > 0) ? (
         <>
           <View style={{ flexDirection: "row", gap: 12, marginBottom: 25 }}>
             <View
@@ -240,15 +246,13 @@ export default function Home() {
             </View>
           ) : null}
           <SectionTitle
-            title={
-              window === "All" ? "Your items" : `Upcoming (${upcoming.length})`
-            }
+            title={`Upcoming (${upcoming.length})`}
             action="Timeline"
             onPress={() =>
               router.push({ pathname: "/timeline", params: { window } })
             }
           />
-          {upcoming.map((item) => (
+          {upcoming.map(({ item }) => (
             <ItemRow key={item.id} item={item} onPress={() => open(item)} />
           ))}
           <Feedback
@@ -264,13 +268,6 @@ export default function Home() {
                 : "Add your first subscription, document, or important date."
             }
           />
-          {range && upcoming.length ? (
-            <Text style={{ color: c.muted, fontSize: 12, marginTop: 10 }}>
-              {range.total} scheduled{" "}
-              {range.total === 1 ? "occurrence" : "occurrences"} ·{" "}
-              {range.itemCount} {range.itemCount === 1 ? "item" : "items"}
-            </Text>
-          ) : null}
           <View style={{ marginTop: 28 }}>
             <SectionTitle
               title="Categories"

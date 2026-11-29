@@ -41,6 +41,13 @@ export class ItemsService {
         ].map((field) => this.db.raw('to_jsonb(mi)->? as ??', [field, field])),
       )
       .where('mi.is_active', true)
+      .whereExists(
+        this.db('master_item_templates as t')
+          .select('t.mi_id')
+          .whereRaw('t.mi_id=mi.id')
+          .where('t.item_kind', 'EXPIRATION')
+          .where('t.is_active', true),
+      )
       .modify((qb) => {
         if (categoryId !== undefined) {
           qb.where('mi.mc_id', categoryId);

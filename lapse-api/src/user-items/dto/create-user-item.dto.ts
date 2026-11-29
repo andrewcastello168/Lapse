@@ -63,4 +63,6 @@ export class CreateUserItemDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   expiryDate?: string;
   @IsOptional() @IsEnum(RenewalMode) renewalMode?: RenewalMode;
+  @IsOptional() @IsString() @MaxLength(4000) notes?: string | null;
+  @IsOptional() @IsString() @MaxLength(300) notificationMessage?: string | null;
 }

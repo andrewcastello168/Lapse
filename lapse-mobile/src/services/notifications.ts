@@ -30,6 +30,7 @@ export async function writeInbox(userId: string, entries: InboxEntry[]) {
     globalThis.localStorage?.setItem(storageKey(userId), raw);
   else await SecureStore.setItemAsync(storageKey(userId), raw);
 }
+let androidChannel: Promise<string | null> | undefined;
 export async function permission(request = false) {
   if (Platform.OS === "web") return "unsupported" as const;
   if (
@@ -37,12 +38,19 @@ export async function permission(request = false) {
     Constants.executionEnvironment === "storeClient"
   )
     return "unsupported" as const;
-  if (Platform.OS === "android")
-    await Notifications.setNotificationChannelAsync("renewals", {
-      name: "Expiration reminders",
+  if (Platform.OS === "android") {
+    androidChannel ??= Notifications.setNotificationChannelAsync("renewals", {
+      name: "Reminders",
       importance: 3,
       lightColor: "#007E58",
-    });
+    })
+      .then((channel) => channel?.id ?? null)
+      .catch((error: unknown) => {
+        androidChannel = undefined;
+        throw error;
+      });
+    await androidChannel;
+  }
   let result = await Notifications.getPermissionsAsync();
   if (request && result.canAskAgain && !result.granted)
     result = await Notifications.requestPermissionsAsync();
@@ -98,8 +106,9 @@ export function reconcileReminders(
         await Notifications.scheduleNotificationAsync({
           identifier: "lapse:" + row.id,
           content: {
-            title: row.itemName + " is coming up",
+            title: row.title ?? row.itemName + " is coming up",
             body:
+              row.body ??
               "Due " + row.occurrenceDate + " · " + row.offset + " days to go",
             sound: "default",
             data: {

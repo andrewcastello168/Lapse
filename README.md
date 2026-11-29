@@ -43,7 +43,11 @@ cd lapse-mobile
 pnpm install
 pnpm exec expo start
 ```
-Set the API base URL according to the existing configuration. A physical device must be able to reach the API; localhost on a phone is not the development computer. For cache troubleshooting use `pnpm exec expo start --clear`. Native notification and branding changes require a compatible native build, not only Expo Go.
+From `lapse-mobile`, use `pnpm start` or `pnpm start:dev` for the development client. Lapse reads the Metro LAN hostname and connects to NestJS on port 3000. Devices and computers must be able to reach each other. On web use `pnpm start:dev --web`. Android emulators use `10.0.2.2` when Metro uses loopback. The development console prints the selected endpoint.
+
+Use `pnpm start:dev --api=http://HOST:3000` for an explicit API override. Expo's `--tunnel` reaches Metro only, so supply a separate reachable API with `pnpm start:dev --tunnel --api=https://YOUR_API`. Development reports an unavailable endpoint if it cannot resolve Metro and has no override.
+
+Set `EXPO_PUBLIC_PRODUCTION_API_URL` to the stable deployed NestJS origin for `pnpm start:prod`, web releases, and EAS production builds. Set it in the EAS production environment when building remotely. Production bundles ignore development overrides and the old `EXPO_PUBLIC_API_URL`. The existing `EXPO_PUBLIC_SUPABASE_URL` continues to configure reminders. Use `pnpm start:dev --clear` for Metro cache troubleshooting.
 
 ### Images
 App branding belongs in `lapse-mobile/assets/images/`. The bucket stores category and master-item images; database records hold `image_path`, API responses expose `image_url`. UI mockups belong under `docs/design/`, not runtime assets.
@@ -59,4 +63,4 @@ Actual environment names, scripts, ports, migration state and implemented endpoi
 
 See [implementation checklist](docs/IMPLEMENTATION.md) and [API/runtime guide](docs/API.md). The live Supabase schema was inspected and reconciled with an additive Knex migration. Preserve existing IDs and the NEVER value.
 
-Set backend SUPABASE_URL for image delivery and configure SMTP plus PASSWORD_RESET_URL for real password-reset email. Mobile needs only EXPO_PUBLIC_API_URL. Native reminders use a rolling queue of 60 local notifications per device and need OS permission and a native build.
+Set backend `SUPABASE_URL` for image delivery and configure SMTP plus `PASSWORD_RESET_URL` for password-reset email. Hosted push is primary after device registration and local-queue handoff. Native local fallback keeps up to 60 future reminders on devices that have not completed handoff. Either delivery method requires notification permission and a compatible native build.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { Text } from "./typography";
 import { Button } from "./ui";
-import { SelectionRow, offsetLabel } from "./selection-row";
+import { ReminderPicker } from "./reminder-picker";
 import { api } from "@/services/api";
 import { usePreferences } from "@/context/preferences";
 const keyOf = (v: { mode: string; offsets: number[] }) =>
@@ -83,53 +83,28 @@ export function ItemReminders({ id }: { id: string }) {
       ) : null}
       {saved ? (
         <>
-          {[
-            [
-              "INHERIT",
-              "Use account defaults",
-              "Follow your default reminder times.",
-            ],
-            [
-              "OVERRIDE",
-              "Choose reminders",
-              "Set reminder times just for this item.",
-            ],
-            [
-              "DISABLED",
-              "Off for this item",
-              "Keep tracking this item without reminders.",
-            ],
-          ].map(([mode, label, description]) => (
-            <SelectionRow
-              key={mode}
-              label={label}
-              description={description}
-              selected={value.mode === mode}
-              disabled={busy || loading}
-              onPress={() => setValue({ ...value, mode })}
-            />
-          ))}
-          {value.mode === "OVERRIDE"
-            ? [0, 1, 3, 7, 14, 30].map((n) => (
-                <SelectionRow
-                  key={n}
-                  label={offsetLabel(n)}
-                  multiple
-                  selected={value.offsets.includes(n)}
-                  disabled={busy || loading}
-                  onPress={() =>
-                    setValue((old) => ({
-                      ...old,
-                      offsets: old.offsets.includes(n)
-                        ? old.offsets.length > 1
-                          ? old.offsets.filter((x) => x !== n)
-                          : old.offsets
-                        : [...old.offsets, n],
-                    }))
-                  }
-                />
-              ))
-            : null}
+          <ReminderPicker
+            label="Reminder times"
+            kind="days"
+            value={
+              value.mode === "INHERIT"
+                ? null
+                : value.mode === "DISABLED"
+                  ? []
+                  : value.offsets
+            }
+            onChange={(offsets) =>
+              setValue({
+                mode:
+                  offsets === null
+                    ? "INHERIT"
+                    : offsets.length
+                      ? "OVERRIDE"
+                      : "DISABLED",
+                offsets: offsets ?? [],
+              })
+            }
+          />
           <Button
             title={
               busy

@@ -7,16 +7,33 @@ import type {
   TimelinePage,
   UserItem,
   ItemInput,
+  TrackedItem,
+  EventItem,
+  EventItemInput,
 } from "@/types/models";
 import { clearSession, writeSession } from "@/utils/storage";
-const baseUrl = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+import { apiEndpoint as baseUrl } from "./api-endpoint";
 let session: AuthSession | null = null;
 let selectedTimezone =
   Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 let generation = 0;
 let refreshPromise: Promise<void> | null = null;
 const listeners = new Set<(value: AuthSession | null) => void>();
-const changes = new Set<(change: { itemId?: string }) => void>();
+const changes = new Set<
+  (change: { itemId?: string; cancelReminders?: boolean }) => void
+>();
+const reads = new Map<string, { promise: Promise<unknown>; expires: number }>();
+function invalidateReads(itemsOnly = false) {
+  for (const key of reads.keys())
+    if (
+      !itemsOnly ||
+      (!key.includes("/categories") &&
+        !key.includes("/catalog") &&
+        !key.includes("/items?"))
+    )
+      reads.delete(key);
+}
+export const refreshItemReads = () => invalidateReads(true);
 export const setApiTimezone = (value: string) => {
   selectedTimezone = value;
 };
@@ -29,7 +46,7 @@ export const subscribeSession = (
   };
 };
 export const subscribeItems = (
-  listener: (change: { itemId?: string }) => void,
+  listener: (change: { itemId?: string; cancelReminders?: boolean }) => void,
 ) => {
   changes.add(listener);
   return () => {
@@ -37,6 +54,7 @@ export const subscribeItems = (
   };
 };
 export function setSession(value: AuthSession | null) {
+  if (value?.user.id !== session?.user.id) invalidateReads();
   if (
     value?.user.id !== session?.user.id ||
     value?.accessToken !== session?.accessToken ||
@@ -93,7 +111,49 @@ async function refresh() {
   });
   return refreshPromise;
 }
-async function request<T>(
+function request<T>(
+  path: string,
+  init: RequestInit = {},
+  retry = true,
+  origin = baseUrl,
+  timeoutMs = 8000,
+): Promise<T> {
+  const cacheable =
+    retry &&
+    !!session &&
+    origin === baseUrl &&
+    (init.method ?? "GET") === "GET" &&
+    !path.startsWith("/auth/");
+  if (!cacheable) return transport<T>(path, init, retry, origin, timeoutMs);
+  const zone =
+    (init.headers as Record<string, string> | undefined)?.["X-Timezone"] ??
+    selectedTimezone;
+  const key = JSON.stringify([session?.user.id, zone, path]);
+  const now = Date.now();
+  const existing = reads.get(key);
+  if (existing && existing.expires > now) return existing.promise as Promise<T>;
+  const entry = {
+    promise: transport<T>(path, init, retry, origin, timeoutMs),
+    expires: Infinity,
+  };
+  reads.set(key, entry);
+  void entry.promise.then(
+    () => {
+      entry.expires =
+        Date.now() +
+        (/^\/(categories|items\?|v2\/catalog)/.test(path) ? 600000 : 45000);
+      if (reads.size > 200) {
+        const oldest = reads.keys().next().value;
+        if (oldest !== undefined) reads.delete(oldest);
+      }
+    },
+    () => {
+      if (reads.get(key) === entry) reads.delete(key);
+    },
+  );
+  return entry.promise;
+}
+async function transport<T>(
   path: string,
   init: RequestInit = {},
   retry = true,
@@ -189,12 +249,26 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 async function mutation<T>(path: string, method: string, body?: unknown) {
+  const owner = session?.user.id;
   const result = await request<T>(path, {
     method,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  const itemId = path.split("/")[2] ?? (result as { id?: string })?.id;
-  changes.forEach((fn) => fn({ itemId }));
+  if (session?.user.id !== owner) return result;
+  refreshItemReads();
+  const parts = path.split("/").filter(Boolean);
+  const itemId =
+    parts[0] === "v2"
+      ? (parts[2] ?? (result as { id?: string })?.id)
+      : (parts[1] ?? (result as { id?: string })?.id);
+  changes.forEach((fn) =>
+    fn({
+      itemId,
+      cancelReminders:
+        method === "DELETE" ||
+        (body as { mode?: string } | undefined)?.mode === "DISABLED",
+    }),
+  );
   return result;
 }
 const edgeOrigin = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? "").replace(
@@ -219,6 +293,8 @@ function saveNotificationPreferences(body: {
   offsets: number[];
   hour: number;
   timezone: string;
+  eventTimedOffsetsMinutes?: number[];
+  eventAllDayOffsetsDays?: number[];
 }) {
   const owner = session?.user.id;
   const snapshot = { ...body, offsets: [...body.offsets] };
@@ -241,7 +317,9 @@ export const api = {
       offsets: number[];
       hour: number;
       timezone: string;
-    }>("preferences"),
+      event_timed_offsets_minutes?: number[];
+      event_all_day_offsets_days?: number[];
+    }>("preferences", { protocolVersion: 2 }),
   saveNotificationPreferences,
   registerDevice: (body: {
     id: string;
@@ -254,17 +332,25 @@ export const api = {
       timezone: string;
     };
   }) =>
-    notificationRequest<{ registered: boolean; configured: boolean }>(
-      "register",
-      {
-        deviceId: body.id,
-        token: body.token,
-        enabled: body.enabled,
-        preferences: body.preferences,
-      },
-    ),
+    notificationRequest<{
+      registered: boolean;
+      configured: boolean;
+      protocolVersion?: number;
+    }>("register", {
+      deviceId: body.id,
+      protocolVersion: 2,
+      token: body.token,
+      enabled: body.enabled,
+      preferences: body.preferences,
+    }),
   removeDevice: (id: string) =>
     notificationRequest("unregister", { deviceId: id }),
+  setScheduledHandoff: (deviceId: string, ready: boolean) =>
+    notificationRequest<{ ready: boolean }>("handoff", {
+      deviceId,
+      protocolVersion: 2,
+      ready,
+    }),
   notificationInbox: () =>
     notificationRequest<{
       unread: number;
@@ -285,9 +371,9 @@ export const api = {
     id: string,
     body: { mode: string; offsets: number[] },
   ) =>
-    request(`/notifications/items/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ mode: body.mode, offsets: body.offsets }),
+    mutation(`/notifications/items/${id}`, "PATCH", {
+      mode: body.mode,
+      offsets: body.offsets,
     }),
   signup: (body: { name: string; email: string; password: string }) =>
     request<{ message: string; user: SessionUser }>(
@@ -337,6 +423,71 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
+  trackedItems: async (timezone?: string) => {
+    const data: TrackedItem[] = [];
+    let more = true;
+    while (more) {
+      const page = await request<{ data: TrackedItem[]; hasMore: boolean }>(
+        `/v2/user-items?limit=1000&offset=${data.length}`,
+        { headers: timezone ? { "X-Timezone": timezone } : {} },
+      );
+      data.push(...page.data);
+      more = page.hasMore;
+      if (more && !page.data.length)
+        throw new ApiError("Unable to load more items", 500);
+    }
+    return data;
+  },
+  trackedItem: (id: string, timezone?: string) =>
+    request<TrackedItem>(`/v2/user-items/${encodeURIComponent(id)}`, {
+      headers: timezone ? { "X-Timezone": timezone } : {},
+    }),
+  catalogCategories: async () => {
+    const [a, b] = await Promise.all([
+      request<Category[]>("/categories"),
+      request<Category[]>("/v2/catalog?kind=EVENT"),
+    ]);
+    return [...new Map([...a, ...b].map((c) => [String(c.id), c])).values()];
+  },
+  eventCategories: () => request<Category[]>("/v2/catalog?kind=EVENT"),
+  eventTemplates: (categoryId: number | string) =>
+    request<MasterItem[]>(`/v2/catalog?kind=EVENT&categoryId=${categoryId}`),
+  createEvent: (body: EventItemInput) =>
+    mutation<EventItem>("/v2/user-items", "POST", body),
+  updateEvent: (id: string, body: Partial<EventItemInput>) =>
+    mutation<EventItem>(
+      `/v2/user-items/${encodeURIComponent(id)}`,
+      "PATCH",
+      body,
+    ),
+  deleteTrackedItem: (id: string) =>
+    mutation<{ deleted: boolean }>(
+      `/v2/user-items/${encodeURIComponent(id)}`,
+      "DELETE",
+    ),
+  eventReminderPreferences: (id: string) =>
+    request<{
+      mode: string;
+      event_offsets: { unit: "DAY" | "MINUTE"; value: number }[];
+    }>(`/v2/user-items/${id}/reminders`),
+  saveEventReminderPreferences: (
+    id: string,
+    body: {
+      mode: string;
+      eventOffsets: { unit: "DAY" | "MINUTE"; value: number }[];
+    },
+  ) => mutation(`/v2/user-items/${id}/reminders`, "PATCH", body),
+  localReminders: (
+    offsets: number[],
+    hour: number,
+    timezone: string,
+    eventMinutes?: number[],
+    allDayDays?: number[],
+  ) =>
+    request<{ data: Reminder[] }>(
+      `/v2/reminders?offsets=${offsets.join(",")}&hour=${hour}${eventMinutes ? "&eventMinutes=" + eventMinutes.join(",") : ""}${allDayDays ? "&allDayDays=" + allDayDays.join(",") : ""}`,
+      { headers: { "X-Timezone": timezone } },
+    ),
   categories: () => request<Category[]>("/categories"),
   items: (categoryId?: number | string, search?: string) =>
     request<MasterItem[]>(
@@ -386,13 +537,13 @@ export const api = {
     timezone?: string,
   ) => {
     const query = new URLSearchParams(from && to ? { from, to } : { window });
-    let page = await request<TimelinePage>(`/timeline?${query}`, {
+    let page = await request<TimelinePage>(`/v2/timeline?${query}`, {
       headers: timezone ? { "X-Timezone": timezone } : {},
     });
     const data = [...page.data];
     while (page.hasMore) {
       query.set("offset", String(data.length));
-      page = await request<TimelinePage>(`/timeline?${query}`, {
+      page = await request<TimelinePage>(`/v2/timeline?${query}`, {
         headers: timezone ? { "X-Timezone": timezone } : {},
       });
       data.push(...page.data);

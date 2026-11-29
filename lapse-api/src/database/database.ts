@@ -26,8 +26,16 @@ export const databaseProvider: Provider = {
       },
     });
 
-    await db.raw('SELECT 1');
-    console.log('✅ Supabase PostgreSQL connected');
+    const check = db.raw('SELECT 1').then(() => {
+      console.log('Supabase PostgreSQL connected');
+    });
+    if (process.env.NODE_ENV === 'production') await check;
+    else
+      void check.catch(() => {
+        console.warn(
+          'Supabase connection check failed. Database requests can be retried.',
+        );
+      });
     return db;
   },
 };

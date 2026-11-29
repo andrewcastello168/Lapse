@@ -5,6 +5,8 @@ describe('ItemsService', () => {
   it('reads active catalog rows from existing physical tables', async () => {
     const q = {
       select: vi.fn().mockReturnThis(),
+      whereRaw: vi.fn().mockReturnThis(),
+      whereExists: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       leftJoin: vi.fn().mockReturnThis(),
       modify: vi.fn().mockReturnThis(),

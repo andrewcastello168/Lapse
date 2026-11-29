@@ -8,6 +8,13 @@ export class QueryTimelineDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100000) offset = 0;
 }
 export class ReminderQueryDto {
+  @IsOptional()
+  @Matches(/^(?:\d{1,3}(?:,\d{1,3}){0,9})?$/)
+  offsets?: string;
+  @IsOptional()
+  @Matches(/^(?:\d{1,6}(?:,\d{1,6}){0,9})?$/)
+  eventMinutes?: string;
+  @IsOptional() @Matches(/^(?:\d{1,3}(?:,\d{1,3}){0,9})?$/) allDayDays?: string;
   @IsOptional() @Type(() => Number) @IsIn([0, 1, 3, 7, 14, 30]) offset = 7;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(23) hour = 9;
 }

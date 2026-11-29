@@ -1,6 +1,5 @@
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -17,10 +16,11 @@ import {
 export class NotificationPreferencesDto {
   @IsBoolean() enabled!: boolean;
   @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(10)
   @ArrayUnique()
-  @IsIn([0, 1, 3, 7, 14, 30], { each: true })
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(365, { each: true })
   offsets!: number[];
   @IsInt() @Min(0) @Max(23) hour!: number;
   @IsString() @MaxLength(100) timezone!: string;
@@ -36,9 +36,11 @@ export class DeviceDto {
 export class ItemNotificationDto {
   @IsIn(['INHERIT', 'OVERRIDE', 'DISABLED']) mode!: string;
   @IsArray()
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(10)
   @ArrayUnique()
-  @IsIn([0, 1, 3, 7, 14, 30], { each: true })
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(365, { each: true })
   offsets!: number[];
 }
 export class ReadNotificationDto {

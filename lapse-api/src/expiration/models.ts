@@ -5,6 +5,11 @@ export type UserItemRow = Schedule & {
   mi_id: string | number | null;
   mc_id: number;
   item_name: string;
+  notes?: string | null;
+  notification_message?: string | null;
+  item_kind?: 'EXPIRATION' | 'EVENT';
+  version?: number | string;
+  schedule_revision?: number;
   image_path?: string | null;
   category_image_path?: string | null;
   category_name?: string;

@@ -6,12 +6,14 @@ const {
 } = require("../src/utils/preferences.ts");
 test("single reminder preferences migrate without resetting selected offsets", () => {
   assert.deepEqual(reminderOffsetsOf({ reminderOffset: 30 }), [30]);
-  assert.deepEqual(reminderOffsetsOf({}), [7, 1, 0]);
+  assert.deepEqual(reminderOffsetsOf({}), [1]);
+  assert.deepEqual(reminderOffsetsOf({ reminderOffsets: [] }), []);
+  assert.deepEqual(reminderOffsetsOf({ reminderOffsets: [20] }), [20]);
   assert.deepEqual(
     reminderOffsetsOf({ reminderOffsets: [7, 7, 14, 0, 999] }),
     [7, 14, 0],
   );
-  assert.deepEqual(reminderOffsetsOf({ reminderOffset: 999 }), [7, 1, 0]);
+  assert.deepEqual(reminderOffsetsOf({ reminderOffset: 999 }), [1]);
 });
 test("automatic timezone follows device changes and legacy manual overrides persist", () => {
   assert.equal(

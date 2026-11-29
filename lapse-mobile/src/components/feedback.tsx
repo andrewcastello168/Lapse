@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { Text } from "@/components/typography";
 import { CalendarCheck, RefreshCw } from "lucide-react-native";
 import { useThemeColors } from "@/context/preferences";
@@ -20,11 +20,26 @@ export function Feedback({
   const c = useThemeColors();
   if (loading)
     return (
-      <ActivityIndicator
+      <View
         accessibilityLabel="Loading"
-        color={c.accent}
-        style={{ padding: 36 }}
-      />
+        accessibilityState={{ busy: true }}
+        style={{ paddingVertical: 14, gap: 10 }}
+      >
+        <View
+          style={{
+            height: 13,
+            width: "42%",
+            backgroundColor: c.surface2,
+            borderRadius: 6,
+          }}
+        />
+        <View
+          style={{ height: 52, backgroundColor: c.surface2, borderRadius: 14 }}
+        />
+        <View
+          style={{ height: 52, backgroundColor: c.surface2, borderRadius: 14 }}
+        />
+      </View>
     );
   if (error)
     return (

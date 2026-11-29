@@ -2,23 +2,23 @@ export const reminderOffsetsOf = (saved: {
   reminderOffsets?: unknown;
   reminderOffset?: unknown;
 }) => {
-  const allowed = [0, 1, 3, 7, 14, 30];
   if (Array.isArray(saved.reminderOffsets)) {
     const offsets = [
       ...new Set(
         saved.reminderOffsets.filter(
-          (n): n is number => typeof n === "number" && allowed.includes(n),
+          (n): n is number =>
+            typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 365,
         ),
       ),
     ];
-    if (offsets.length) return offsets;
+    return offsets.slice(0, 10);
   }
   if (
     typeof saved.reminderOffset === "number" &&
     [1, 3, 7, 30].includes(saved.reminderOffset)
   )
     return [saved.reminderOffset];
-  return [7, 1, 0];
+  return [1];
 };
 export function resolveTimezone(
   saved: { timezone?: string; timezoneMode?: string },

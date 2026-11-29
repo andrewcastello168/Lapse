@@ -1,3 +1,14 @@
+import {
+  ItemContentFields,
+  type ItemContent,
+} from "@/components/item-content-fields";
+import { EventDetailsScreen } from "@/components/event-details";
+import {
+  isEvent,
+  type TrackedItem,
+  type Category,
+  type UserItem,
+} from "@/types/models";
 import { ItemReminders } from "@/components/item-reminders";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,7 +27,6 @@ import {
 } from "@/components/expiry-fields";
 import { usePreferences } from "@/context/preferences";
 import { api, ApiError } from "@/services/api";
-import type { Category, UserItem } from "@/types/models";
 import { formatDate, intervalLabel, parseDate } from "@/utils/item-dates";
 const draftOf = (item: UserItem): ExpiryDraft => ({
   expiryType: item.expiry_type,
@@ -30,30 +40,76 @@ const draftOf = (item: UserItem): ExpiryDraft => ({
 });
 export default function ItemRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  return <Details key={id} id={id} />;
+  return <ItemResolver key={id} id={id} />;
 }
-function Details({ id }: { id: string }) {
+function ItemResolver({ id }: { id: string }) {
+  const { timezone } = usePreferences();
+  const [value, setValue] = useState<TrackedItem | null>(null),
+    [error, setError] = useState(""),
+    [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api
+      .trackedItem(id, timezone)
+      .then((v) => {
+        if (active) setValue(v);
+      })
+      .catch((e) => {
+        if (active)
+          setError(e instanceof Error ? e.message : "Unable to load item");
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, retry, timezone]);
+  if (!value)
+    return (
+      <Screen
+        title="Item"
+        onBack={() =>
+          router.canGoBack() ? router.back() : router.replace("/(tabs)/items")
+        }
+      >
+        <Feedback
+          loading={!error}
+          error={error}
+          retry={() => {
+            setError("");
+            setRetry((n) => n + 1);
+          }}
+        />
+      </Screen>
+    );
+  return isEvent(value) ? (
+    <EventDetailsScreen key={id} initial={value} />
+  ) : (
+    <Details key={id} id={id} initial={value} />
+  );
+}
+function Details({ id, initial }: { id: string; initial: UserItem }) {
   const { colors: c, timezone } = usePreferences();
-  const [item, setItem] = useState<UserItem | null>(null);
-  const [draft, setDraft] = useState<ExpiryDraft>({
-    expiryType: "ONCE",
-    expiryDate: "",
-    interval: { years: 0, months: 0, days: 0 },
-    renewalMode: "AUTOMATIC",
+  const [item, setItem] = useState<UserItem | null>(initial);
+  const [draft, setDraft] = useState<ExpiryDraft>(() => draftOf(initial));
+  const [name, setName] = useState(initial.item_name);
+  const [content, setContent] = useState<ItemContent>({
+    notes: initial.notes ?? "",
+    notificationMessage: initial.notification_message ?? "",
   });
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState(String(initial.mc_id));
   const [categories, setCategories] = useState<Category[]>([]);
   const [editing, setEditing] = useState(false);
   const [sheet, setSheet] = useState<"delete" | "reset" | "renew" | null>(null);
   const [newDate, setNewDate] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const fill = (value: UserItem) => {
     setItem(value);
+    setContent({
+      notes: value.notes ?? "",
+      notificationMessage: value.notification_message ?? "",
+    });
     setDraft(draftOf(value));
     setName(value.item_name);
     setCategory(String(value.mc_id));
@@ -61,21 +117,17 @@ function Details({ id }: { id: string }) {
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      setLoading(true);
       setError("");
       api
-        .userItem(id, timezone)
+        .trackedItem(id, timezone)
         .then((value) => {
-          if (active) fill(value);
+          if (active && !isEvent(value)) setItem(value);
         })
         .catch((reason) => {
           if (active)
             setError(
               reason instanceof Error ? reason.message : "Unable to load item",
             );
-        })
-        .finally(() => {
-          if (active) setLoading(false);
         });
       return () => {
         active = false;
@@ -148,6 +200,8 @@ function Details({ id }: { id: string }) {
     try {
       const updated = await api.updateItem(id, {
         ...draftInput(draft),
+        ...content,
+        expectedVersion: item.version ? Number(item.version) : undefined,
         ...(!item.mi_id ? { itemName: name.trim(), mcId: category } : {}),
         ...(reset
           ? {
@@ -273,11 +327,10 @@ function Details({ id }: { id: string }) {
       }
     >
       <Feedback
-        loading={loading}
         error={!sheet ? error : ""}
         retry={() => setRetry((n) => n + 1)}
       />
-      {item && !loading ? (
+      {item ? (
         <>
           <View
             style={{ alignItems: "center", marginTop: 18, marginBottom: 28 }}
@@ -387,9 +440,17 @@ function Details({ id }: { id: string }) {
                 </>
               ) : null}
               <ExpiryFields value={draft} onChange={setDraft} />
+              <ItemContentFields value={content} onChange={setContent} />
             </>
           ) : (
             <>
+              {item.notes ? <Detail label="Notes" value={item.notes} /> : null}
+              {item.notification_message ? (
+                <Detail
+                  label="Notification message"
+                  value={item.notification_message}
+                />
+              ) : null}
               <View
                 style={{
                   borderRadius: 20,

@@ -22,13 +22,17 @@ export type Preferences = {
   timezone: string;
   timezoneMode: "automatic" | "manual";
   reminderOffsets: number[];
+  eventReminderMinutes: number[];
+  allDayReminderDays: number[];
 };
 const defaults: Preferences = {
   mode: "Light",
   timezoneMode: "automatic",
-  reminderOffsets: [7, 1, 0],
+  reminderOffsets: [1],
+  eventReminderMinutes: [15],
+  allDayReminderDays: [0],
   remindersEnabled: true,
-  reminderOffset: 7,
+  reminderOffset: 1,
   reminderHour: 9,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
 };
@@ -39,6 +43,7 @@ const Context = createContext({
   dark: false,
   notificationRevision: 0,
   update: (_value: Partial<Preferences>) => {},
+  hydrateReminders: (_value: Partial<Preferences>) => {},
 });
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -91,6 +96,10 @@ function UserPreferences({
             timezone: resolved.timezone,
             timezoneMode: resolved.mode as "automatic" | "manual",
             reminderOffsets: reminderOffsetsOf(saved),
+            eventReminderMinutes:
+              saved.eventReminderMinutes ?? defaults.eventReminderMinutes,
+            allDayReminderDays:
+              saved.allDayReminderDays ?? defaults.allDayReminderDays,
             remindersEnabled:
               typeof saved.remindersEnabled === "boolean"
                 ? saved.remindersEnabled
@@ -149,11 +158,16 @@ function UserPreferences({
     if (ready && user && user.timezone !== value.timezone)
       void api.profile({ timezone: value.timezone }).catch(() => {});
   }, [ready, user, value.timezone]);
+  const hydrateReminders = useCallback((patch: Partial<Preferences>) => {
+    setValue((current) => ({ ...current, ...patch }));
+  }, []);
   const update = useCallback((patch: Partial<Preferences>) => {
     if (
       patch.remindersEnabled !== undefined ||
       patch.reminderOffsets !== undefined ||
-      patch.reminderHour !== undefined
+      patch.reminderHour !== undefined ||
+      patch.eventReminderMinutes !== undefined ||
+      patch.allDayReminderDays !== undefined
     )
       setNotificationRevision((current) => current + 1);
     setValue((current) => ({ ...current, ...patch }));
@@ -169,6 +183,7 @@ function UserPreferences({
         dark,
         colors: dark ? colors : lightColors,
         update,
+        hydrateReminders,
       }}
     >
       {children}

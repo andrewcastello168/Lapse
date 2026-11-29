@@ -11,7 +11,8 @@ import { useLocalNotifications } from "@/context/notifications";
 import { api } from "@/services/api";
 import { checkDeliveryStatus } from "@/services/push-device";
 import { BottomSheet } from "@/components/bottom-sheet";
-import { SelectionRow, offsetLabel } from "@/components/selection-row";
+import { SelectionRow } from "@/components/selection-row";
+import { ReminderPicker } from "@/components/reminder-picker";
 import {
   timezoneCatalogue,
   searchTimezones,
@@ -355,10 +356,8 @@ export default function Settings() {
               onPress={() => void Linking.openSettings()}
             />
           ) : null}
-          {row(
-            "Default reminder",
-            prefs.reminderOffsets.map(offsetLabel).join(", "),
-            () => router.push("/settings?section=reminder"),
+          {row("Default reminder", "Events and expirations", () =>
+            router.push("/settings?section=reminder"),
           )}
           {row("Notification inbox", "", () => router.push("/notifications"))}
           <Text
@@ -374,7 +373,7 @@ export default function Settings() {
           </Text>
           {notifications.syncing ? (
             <Text style={{ color: c.accentDark, marginTop: 16 }}>
-              Updating reminders…
+              Retrying connection…
             </Text>
           ) : null}
           {notifications.error ? (
@@ -392,36 +391,32 @@ export default function Settings() {
       ) : null}
       {section === "reminder" ? (
         <>
-          <Text
-            style={{
-              color: c.muted,
-              lineHeight: 22,
-              marginTop: 20,
-              marginBottom: 12,
-            }}
-          >
-            Remind me before each due date
-          </Text>
-          {([0, 1, 3, 7, 14, 30] as const).map((offset) => (
-            <SelectionRow
-              key={offset}
-              label={offsetLabel(offset)}
-              multiple
-              selected={prefs.reminderOffsets.includes(offset)}
-              onPress={() => {
-                const offsets = prefs.reminderOffsets.includes(offset)
-                  ? prefs.reminderOffsets.filter((n) => n !== offset)
-                  : [...prefs.reminderOffsets, offset];
-                if (offsets.length)
-                  prefs.update({
-                    reminderOffsets: offsets,
-                    ...([1, 3, 7, 30].includes(offset)
-                      ? { reminderOffset: offset as 1 | 3 | 7 | 30 }
-                      : {}),
-                  });
-              }}
-            />
-          ))}
+          <ReminderPicker
+            label="Event reminders"
+            kind="minutes"
+            value={prefs.eventReminderMinutes}
+            defaultLabel=""
+            onChange={(value) =>
+              prefs.update({ eventReminderMinutes: value ?? [] })
+            }
+          />
+          <ReminderPicker
+            label="All-day event reminders"
+            kind="days"
+            onDay="On the event day"
+            value={prefs.allDayReminderDays}
+            defaultLabel=""
+            onChange={(value) =>
+              prefs.update({ allDayReminderDays: value ?? [] })
+            }
+          />
+          <ReminderPicker
+            label="Expiration reminders"
+            kind="days"
+            value={prefs.reminderOffsets}
+            defaultLabel=""
+            onChange={(value) => prefs.update({ reminderOffsets: value ?? [] })}
+          />
           <Text
             style={{
               color: c.text,
@@ -440,7 +435,10 @@ export default function Settings() {
           )}
           {row(
             "Timezone",
-            `${prefs.timezone.replaceAll("_", " ")} · ${timezoneOffset(prefs.timezone)}`,
+            prefs.timezoneMode === "automatic"
+              ? "Device time zone"
+              : (prefs.timezone.split("/").at(-1)?.replaceAll("_", " ") ??
+                  "Local time"),
             () => router.push("/settings?section=timezone"),
           )}
           <Text style={{ color: c.muted, lineHeight: 20, marginTop: 12 }}>
@@ -448,7 +446,7 @@ export default function Settings() {
           </Text>
           {notifications.syncing ? (
             <Text style={{ color: c.muted, marginTop: 12 }}>
-              Syncing reminders…
+              Retrying connection…
             </Text>
           ) : null}
           {notifications.error ? (

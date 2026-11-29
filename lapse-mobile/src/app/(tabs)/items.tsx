@@ -9,9 +9,14 @@ import { ItemRow } from "@/components/item-row";
 import { useTrackedItems } from "@/hooks/use-tracked-items";
 import { useThemeColors } from "@/context/preferences";
 import { api } from "@/services/api";
+import { isEvent } from "@/types/models";
 import type { Category } from "@/types/models";
 const filters = [
   "All",
+  "Expirations",
+  "Events",
+  "Ongoing",
+  "Past events",
   "Overdue",
   "Due soon",
   "Upcoming",
@@ -19,17 +24,20 @@ const filters = [
 ] as const;
 export default function Items() {
   const c = useThemeColors();
-  const params = useLocalSearchParams<{ category?: string }>();
+  const params = useLocalSearchParams<{ category?: string; filter?: string }>();
   const { items, loading, error, reload } = useTrackedItems();
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<string>("All");
+  const filter = filters.includes(params.filter as (typeof filters)[number])
+    ? params.filter!
+    : "All";
+  const setFilter = (filter: string) => router.setParams({ filter });
   const category = params.category ?? "All";
   const setCategory = (value: string) => router.setParams({ category: value });
   const [categories, setCategories] = useState<Category[]>([]);
 
   useEffect(() => {
     api
-      .categories()
+      .catalogCategories()
       .then(setCategories)
       .catch(() => {});
   }, []);
@@ -42,20 +50,36 @@ export default function Items() {
               .toLowerCase()
               .includes(search.trim().toLowerCase()) &&
             (category === "All" || String(item.mc_id) === category) &&
-            (filter === "All" ||
-              (filter === "Overdue"
-                ? item.expiration_status === "OVERDUE"
-                : filter === "Due soon"
-                  ? ["DUE_TODAY", "EXPIRING_SOON"].includes(
-                      item.expiration_status,
-                    )
-                  : filter === "No expiry"
-                    ? item.expiry_type === "NEVER"
-                    : item.expiration_status === "UPCOMING")),
+            (isEvent(item)
+              ? filter === "All" ||
+                filter === "Events" ||
+                (filter === "Upcoming" && item.event_status === "UPCOMING") ||
+                (filter === "Ongoing" && item.event_status === "ONGOING") ||
+                (filter === "Past events" && item.event_status === "ENDED")
+              : filter === "All" ||
+                filter === "Expirations" ||
+                (filter === "Overdue" &&
+                  item.expiration_status === "OVERDUE") ||
+                (filter === "Due soon" &&
+                  ["DUE_TODAY", "EXPIRING_SOON"].includes(
+                    item.expiration_status,
+                  )) ||
+                (filter === "No expiry" && item.expiry_type === "NEVER") ||
+                (filter === "Upcoming" &&
+                  item.expiration_status === "UPCOMING")),
         )
         .sort((a, b) =>
-          (a.effective_expiry_date ?? "9999").localeCompare(
-            b.effective_expiry_date ?? "9999",
+          (isEvent(a)
+            ? (a.next_occurrence?.startsAt ??
+              a.original_occurrence?.startsAt ??
+              "9999")
+            : (a.effective_expiry_date ?? "9999")
+          ).localeCompare(
+            isEvent(b)
+              ? (b.next_occurrence?.startsAt ??
+                  b.original_occurrence?.startsAt ??
+                  "9999")
+              : (b.effective_expiry_date ?? "9999"),
           ),
         ),
     [items, search, category, filter],

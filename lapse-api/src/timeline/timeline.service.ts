@@ -9,6 +9,7 @@ import {
   todayInZone,
   zonedInstant,
 } from '../expiration/calendar.js';
+import { notificationContent } from '../expiration/notification-content.js';
 import type { UserItemRow } from '../expiration/models.js';
 import { withImages } from '../catalog-images.js';
 import { QueryTimelineDto } from './query-timeline.dto.js';
@@ -28,7 +29,8 @@ export class TimelineService {
           "COALESCE(NULLIF(mi.image_path,''),mc.image_path) as image_path",
         ),
       )
-      .where('ui.user_id', userId);
+      .where('ui.user_id', userId)
+      .where('ui.item_kind', 'EXPIRATION');
   }
   range(query: QueryTimelineDto, zone: string) {
     if ((query.from && !query.to) || (!query.from && query.to))
@@ -73,7 +75,16 @@ export class TimelineService {
   async reminders(userId: string, offset: number, hour: number, zone: string) {
     const from = todayInZone(zone);
     const to = occurrence(from, { years: 1, months: 0, days: 0 }, 1);
-    const events = eventsFor(await this.items(userId), from, to, zone);
+    const items = await this.items(userId);
+    const overrides: { item_id: string; mode: string; offsets: number[] }[] =
+      await this.db('notification_item_preferences').where('user_id', userId);
+    const events = eventsFor(items, from, to, zone).filter((e) => {
+      const rule = overrides.find((r) => r.item_id === e.userItemId);
+      return (
+        rule?.mode !== 'DISABLED' &&
+        (rule?.mode !== 'OVERRIDE' || rule.offsets.includes(offset))
+      );
+    });
     const now = Date.now();
     return {
       timezone: zone,
@@ -86,6 +97,12 @@ export class TimelineService {
           itemName: event.itemName,
           occurrenceDate: event.occurrenceDate,
           offset,
+          ...notificationContent(
+            items.find((i) => i.id === event.userItemId)!,
+            event.occurrenceDate,
+            offset,
+            'local',
+          ),
           scheduledAt: zonedInstant(
             addDays(event.occurrenceDate, -offset),
             hour,

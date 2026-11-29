@@ -18,6 +18,7 @@ function loadApi(fetch, timer = setTimeout) {
   vm.runInNewContext(source, {
     exports,
     require: () => ({
+      apiEndpoint: "https://api.example.test",
       writeSession: async (value) => writes.push(value),
       clearSession: async () => {},
     }),
@@ -48,6 +49,23 @@ const response = (status, body) => ({
   status,
   ok: status >= 200 && status < 300,
   json: async () => body,
+});
+test("owned reads share in-flight results, invalidate after edits and never cross accounts", async () => {
+  let reads = 0;
+  const { api, exports } = loadApi(async (_url, init) => {
+    if (init.method === "POST") return response(201, { id: "new" });
+    return response(200, [{ id: String(++reads) }]);
+  });
+  const [first, duplicate] = await Promise.all([
+    api.userItems(),
+    api.userItems(),
+  ]);
+  assert.equal(first[0].id, duplicate[0].id);
+  assert.equal((await api.userItems())[0].id, "1");
+  await api.createItem({ itemName: "new" });
+  assert.equal((await api.userItems())[0].id, "2");
+  exports.setSession({ ...exports.getSession(), user: { id: "different" } });
+  assert.equal((await api.userItems())[0].id, "3");
 });
 test("a profile edit during refresh preserves both the latest profile and rotated tokens", async () => {
   let resume;

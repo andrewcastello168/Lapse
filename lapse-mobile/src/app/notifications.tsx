@@ -1,3 +1,4 @@
+import { isEvent, type UserItem } from "@/types/models";
 import { router } from "expo-router";
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/typography";
@@ -13,6 +14,7 @@ export default function NotificationsScreen() {
   const local = useLocalNotifications();
   const { items, loading, error, reload } = useTrackedItems();
   const attention = items
+    .filter((item): item is UserItem => !isEvent(item))
     .filter((item) =>
       ["OVERDUE", "DUE_TODAY", "EXPIRING_SOON"].includes(
         item.expiration_status,

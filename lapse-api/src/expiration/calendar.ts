@@ -292,7 +292,10 @@ export function deliveryPlan(
   if (!prefs.enabled) return [];
   // Two-hour recovery window: covers fractional offsets and one missed hourly run.
   const from = todayInZone(prefs.timezone, new Date(now - 2 * 3600000));
-  const to = addDays(todayInZone(prefs.timezone, new Date(now)), 30);
+  const to = addDays(
+    todayInZone(prefs.timezone, new Date(now)),
+    Math.max(30, ...prefs.offsets),
+  );
   return eventsFor(items, from, to, prefs.timezone)
     .flatMap((event) =>
       prefs.offsets.map((offset) => ({

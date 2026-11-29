@@ -54,7 +54,7 @@ test("delivery diagnostics count only Lapse reminders and read the current accou
   assert.equal(result.serverConfigured, true);
   assert.equal(result.receiptRecorded, true);
   assert.equal(result.handoffSaved, true);
-  assert.deepEqual(reads, ["lapse.push.verified.owner", "lapse.push.owner"]);
+  assert.deepEqual(reads, ["lapse.push.verified.owner", "lapse.push.v2.owner"]);
   assert.deepEqual(Object.keys(result).sort(), [
     "handoffSaved",
     "localQueueCount",

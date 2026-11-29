@@ -5,6 +5,7 @@ import { isDevice } from "expo-device";
 import { api, getSession, notificationRequest, ApiError } from "./api";
 import { readLocal, writeLocal, bounded } from "@/utils/local";
 import { Notifications } from "./notifications";
+export class NotificationProtocolError extends Error {}
 export async function installationId() {
   let id = await readLocal("lapse.installation");
   if (!id) {
@@ -17,7 +18,7 @@ export async function registerPush(
   enabled: boolean,
   preferences = {
     enabled: true,
-    offsets: [7, 1, 0],
+    offsets: [1],
     hour: 9,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   },
@@ -53,11 +54,27 @@ export async function registerPush(
     enabled,
     preferences,
   });
+  if (result.protocolVersion !== 2) {
+    // An older worker cannot deliver event reminders. Unregister before local fallback.
+    await unregisterPush();
+    throw new NotificationProtocolError(
+      "Notification service needs the feature update. Your existing reminders are kept.",
+    );
+  }
   return result.registered;
 }
 export async function unregisterPush() {
   const id = await readLocal("lapse.installation");
   if (id) await api.removeDevice(id);
+}
+
+export async function setScheduledHandoff(ready: boolean) {
+  const id = await readLocal("lapse.installation");
+  if (!id) {
+    if (ready) throw new Error("Push registration is unavailable.");
+    return;
+  }
+  await api.setScheduledHandoff(id, ready);
 }
 
 // Diagnostic only: never registers a device, changes preferences or cancels work.
@@ -75,7 +92,7 @@ export async function checkDeliveryStatus() {
   const [remote, receipt, handoff, scheduled] = await Promise.all([
     api.notificationPreferences(),
     readLocal(`lapse.push.verified.${owner}`),
-    readLocal(`lapse.push.${owner}`),
+    readLocal(`lapse.push.v2.${owner}`),
     Notifications.getAllScheduledNotificationsAsync(),
   ]);
   if (getSession()?.user.id !== owner)

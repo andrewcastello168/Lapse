@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   PanResponder,
   Platform,
@@ -39,16 +39,20 @@ export default function Calendar() {
   const { fontScale } = useWindowDimensions();
   const from = dateOnly(month);
   const to = dateOnly(new Date(month.getFullYear(), month.getMonth() + 1, 0));
+  const loaded = useRef("");
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      setLoading(true);
-      setPage(null);
+      const key = from + timezone;
+      if (loaded.current !== key) setLoading(true);
       setError("");
       api
         .timeline(from, to, "3M", timezone)
         .then((result) => {
-          if (active) setPage(result);
+          if (active) {
+            loaded.current = key;
+            setPage(result);
+          }
         })
         .catch((reason) => {
           if (active)
@@ -81,7 +85,11 @@ export default function Calendar() {
     ];
   }, [month]);
   const events =
-    page?.data.filter((event) => event.occurrenceDate === selected) ?? [];
+    page?.data.filter(
+      (event) =>
+        event.occurrenceDate <= selected &&
+        (event.endDate ?? event.occurrenceDate) >= selected,
+    ) ?? [];
   const move = useCallback(
     (amount: number) => {
       const next = new Date(month);
@@ -181,7 +189,9 @@ export default function Calendar() {
               : "";
             const active = value === selected;
             const has = page?.data.some(
-              (event) => event.occurrenceDate === value,
+              (event) =>
+                event.occurrenceDate <= value &&
+                (event.endDate ?? event.occurrenceDate) >= value,
             );
             return (
               <View
@@ -276,7 +286,9 @@ export default function Calendar() {
       {!loading && !error
         ? events.map((event) => (
             <OccurrenceRow
-              key={event.userItemId + event.occurrenceDate}
+              key={
+                event.userItemId + (event.occurrenceKey ?? event.occurrenceDate)
+              }
               event={event}
             />
           ))

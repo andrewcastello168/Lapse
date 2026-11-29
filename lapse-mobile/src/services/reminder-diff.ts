@@ -1,7 +1,12 @@
 import type { Reminder } from "../types/models";
 export type PendingReminder = { id: string; fingerprint?: string };
 export const reminderFingerprint = (reminder: Reminder) =>
-  JSON.stringify([reminder.itemName, reminder.scheduledAt]);
+  JSON.stringify([
+    reminder.itemName,
+    reminder.scheduledAt,
+    reminder.title ?? null,
+    reminder.body ?? null,
+  ]);
 export function reminderDiff(
   current: PendingReminder[],
   desired: Reminder[],

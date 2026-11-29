@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Screen } from "@/components/ui";
@@ -8,10 +8,11 @@ import { OccurrenceRow } from "@/components/occurrence-row";
 import { ItemRow } from "@/components/item-row";
 import { usePreferences } from "@/context/preferences";
 import { api } from "@/services/api";
-import type {
-  TimelineOccurrence,
-  TimelinePage,
-  UserItem,
+import {
+  isEvent,
+  type TimelineOccurrence,
+  type TimelinePage,
+  type TrackedItem,
 } from "@/types/models";
 import { parseDate } from "@/utils/item-dates";
 const options = [
@@ -26,24 +27,27 @@ export default function Timeline() {
   const params = useLocalSearchParams<{ window?: string }>();
   const [window, setWindow] = useState(params.window ?? "3M");
   const { colors: c, timezone } = usePreferences();
-  const [items, setItems] = useState<UserItem[]>([]);
+  const [items, setItems] = useState<TrackedItem[]>([]);
   const [page, setPage] = useState<TimelinePage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const loaded = useRef("");
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      setLoading(true);
+      const key = window + timezone;
+      if (loaded.current !== key) setLoading(true);
       setError("");
       Promise.all([
-        api.userItems(timezone),
+        api.trackedItems(timezone),
         window === "All"
           ? Promise.resolve(null)
           : api.timeline(undefined, undefined, window, timezone),
       ])
         .then(([tracked, result]) => {
           if (active) {
+            loaded.current = key;
             setItems(tracked);
             setPage(result);
           }
@@ -67,11 +71,22 @@ export default function Timeline() {
     }, [window, timezone, retry]),
   );
   const sorted = [...items].sort((a, b) =>
-    (a.effective_expiry_date ?? "9999").localeCompare(
-      b.effective_expiry_date ?? "9999",
+    (isEvent(a)
+      ? (a.next_occurrence?.startsAt ??
+        a.original_occurrence?.startsAt ??
+        "9999")
+      : (a.effective_expiry_date ?? "9999")
+    ).localeCompare(
+      isEvent(b)
+        ? (b.next_occurrence?.startsAt ??
+            b.original_occurrence?.startsAt ??
+            "9999")
+        : (b.effective_expiry_date ?? "9999"),
     ),
   );
-  const overdue = sorted.filter((item) => item.expiration_status === "OVERDUE");
+  const overdue = sorted.filter(
+    (item) => !isEvent(item) && item.expiration_status === "OVERDUE",
+  );
   const groups = new Map<string, TimelineOccurrence[]>();
   for (const event of page?.data ?? []) {
     const key = event.occurrenceDate.slice(0, 7);
@@ -124,7 +139,7 @@ export default function Timeline() {
         error={error}
         retry={() => setRetry((n) => n + 1)}
       />
-      {!loading && !error ? (
+      {!loading && (!error || items.length > 0) ? (
         <>
           {window === "All" ? (
             sorted.map((item) => (
@@ -186,7 +201,10 @@ export default function Timeline() {
                   </Text>
                   {events.map((event) => (
                     <OccurrenceRow
-                      key={event.userItemId + event.occurrenceDate}
+                      key={
+                        event.userItemId +
+                        (event.occurrenceKey ?? event.occurrenceDate)
+                      }
                       event={event}
                     />
                   ))}

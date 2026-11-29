@@ -19,7 +19,7 @@ export default function Categories() {
       let active = true;
       setLoading(true);
       api
-        .categories()
+        .catalogCategories()
         .then((data) => {
           if (active) {
             setRows(data);

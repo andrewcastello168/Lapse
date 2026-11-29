@@ -20,6 +20,13 @@ export class CategoriesService {
     }>('master_categories')
       .select('id', 'name', 'image_path')
       .where('is_active', true)
+      .whereExists(
+        this.db('master_category_item_types as t')
+          .select('t.mc_id')
+          .whereRaw('t.mc_id=master_categories.id')
+          .where('t.item_kind', 'EXPIRATION')
+          .where('t.is_active', true),
+      )
       .orderBy('id');
     return Promise.all(rows.map(withImages));
   }

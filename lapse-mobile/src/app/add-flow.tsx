@@ -1,3 +1,10 @@
+import { EventFields, blankEvent, eventInput } from "@/components/event-fields";
+import { ReminderPicker } from "@/components/reminder-picker";
+import {
+  ItemContentFields,
+  type ItemContent,
+} from "@/components/item-content-fields";
+import { usePreferences } from "@/context/preferences";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Pressable, View } from "react-native";
@@ -11,7 +18,7 @@ import {
   draftInput,
   type ExpiryDraft,
 } from "@/components/expiry-fields";
-import { useThemeColors } from "@/context/preferences";
+
 import { api } from "@/services/api";
 import type { Category, MasterItem } from "@/types/models";
 import { parseDate } from "@/utils/item-dates";
@@ -22,7 +29,14 @@ const blank = (): ExpiryDraft => ({
   renewalMode: "AUTOMATIC",
 });
 export default function AddFlow() {
-  const c = useThemeColors();
+  const { colors: c, timezone } = usePreferences();
+  const [kind, setKind] = useState<"EXPIRATION" | "EVENT">("EXPIRATION");
+  const [event, setEvent] = useState(() => blankEvent(timezone));
+  const [reminderTimes, setReminderTimes] = useState<number[] | null>(null);
+  const [content, setContent] = useState<ItemContent>({
+    notes: "",
+    notificationMessage: "",
+  });
   const params = useLocalSearchParams<{ category?: string }>();
   const [categories, setCategories] = useState<Category[]>([]);
   const [category, setCategory] = useState<Category | null>(null);
@@ -42,7 +56,14 @@ export default function AddFlow() {
   const [created, setCreated] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    (category ? api.items(category.id) : api.categories())
+    (kind === "EVENT"
+      ? category
+        ? api.eventTemplates(category.id)
+        : api.eventCategories()
+      : category
+        ? api.items(category.id)
+        : api.categories()
+    )
       .then((result) => {
         if (!active) return;
         if (category) setMasters(result as MasterItem[]);
@@ -72,7 +93,7 @@ export default function AddFlow() {
     return () => {
       active = false;
     };
-  }, [category, retry, params.category]);
+  }, [category, retry, params.category, kind]);
   const back = () => {
     if (lock.current) return;
     setError("");
@@ -103,11 +124,16 @@ export default function AddFlow() {
       setError("Enter an item name");
       return;
     }
-    if (draft.expiryType !== "NEVER" && !parseDate(draft.expiryDate)) {
+    if (
+      kind === "EXPIRATION" &&
+      draft.expiryType !== "NEVER" &&
+      !parseDate(draft.expiryDate)
+    ) {
       setError("Choose a valid date");
       return;
     }
     if (
+      kind === "EXPIRATION" &&
       draft.expiryType === "RECURRING" &&
       !Object.values(draft.interval).some((n) => n > 0)
     ) {
@@ -118,12 +144,24 @@ export default function AddFlow() {
     setBusy(true);
     setError("");
     try {
-      const result = await api.createItem({
-        ...draftInput(draft),
-        ...(master
-          ? { miId: master.id }
-          : { mcId: category.id, itemName: name.trim() }),
-      });
+      const result =
+        kind === "EVENT"
+          ? await api.createEvent({
+              itemKind: "EVENT",
+              ...eventInput(event),
+              ...content,
+              ...(reminderTimes === null ? {} : { reminderTimes }),
+              ...(master
+                ? { miId: master.id, itemName: name.trim() }
+                : { mcId: category.id, itemName: name.trim() }),
+            })
+          : await api.createItem({
+              ...content,
+              ...draftInput(draft),
+              ...(master
+                ? { miId: master.id }
+                : { mcId: category.id, itemName: name.trim() }),
+            });
       setCreated(result.id);
       setStep(4);
     } catch (reason) {
@@ -166,6 +204,49 @@ export default function AddFlow() {
           setRetry((n) => n + 1);
         }}
       />
+      {step === 1 ? (
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 8,
+            marginVertical: 10,
+          }}
+        >
+          {(["EXPIRATION", "EVENT"] as const).map((type) => (
+            <Pressable
+              key={type}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: kind === type }}
+              onPress={() => {
+                if (kind === type) return;
+                setLoading(true);
+                setError("");
+                setKind(type);
+                setCategory(null);
+                setMaster(null);
+                setSearch("");
+                setCategories([]);
+              }}
+              style={{
+                minHeight: 48,
+                padding: 14,
+                borderRadius: 14,
+                backgroundColor: kind === type ? c.accentTint : c.surface2,
+              }}
+            >
+              <Text
+                style={{
+                  color: kind === type ? c.accentDark : c.text,
+                  fontWeight: "600",
+                }}
+              >
+                {type === "EVENT" ? "Event" : "Expiration & due date"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {step === 1 && !loading && !error ? (
         <>
           <Text
@@ -262,6 +343,19 @@ export default function AddFlow() {
                     onPress={() => {
                       setMaster(row);
                       setName(row.name);
+                      setContent({ notes: "", notificationMessage: "" });
+                      const defaults = row.defaults;
+                      setEvent({
+                        ...blankEvent(timezone),
+                        repeatMode: defaults?.repeatMode ?? "ONCE",
+                        recurrenceYears: defaults?.recurrenceYears ?? 0,
+                        event: {
+                          ...blankEvent(timezone).event,
+                          allDay: defaults?.allDay ?? false,
+                          startTime: defaults?.allDay ? null : "09:00",
+                          reminderTime: defaults?.allDay ? "09:00" : null,
+                        },
+                      });
                       setDraft({
                         ...blank(),
                         expiryType: row.expiry_type ?? "ONCE",
@@ -320,6 +414,8 @@ export default function AddFlow() {
                   setMaster(null);
                   setName("");
                   setDraft(blank());
+                  setEvent(blankEvent(timezone));
+                  setContent({ notes: "", notificationMessage: "" });
                 }}
                 style={{
                   minHeight: 52,
@@ -392,7 +488,7 @@ export default function AddFlow() {
               fallbackUri={category?.image_url}
               size={52}
             />
-            <View>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: c.text, fontSize: 17, fontWeight: "700" }}>
                 {name}
               </Text>
@@ -402,7 +498,33 @@ export default function AddFlow() {
               </Text>
             </View>
           </View>
-          <ExpiryFields value={draft} onChange={setDraft} />
+          {kind === "EVENT" ? (
+            <>
+              <Input
+                label="Event name"
+                value={name}
+                onChangeText={setName}
+                maxLength={100}
+              />
+              <EventFields
+                value={event}
+                onChange={(next) => {
+                  if (event.event.allDay !== next.event.allDay)
+                    setReminderTimes(null);
+                  setEvent(next);
+                }}
+              />
+              <ReminderPicker
+                value={reminderTimes}
+                onChange={setReminderTimes}
+                kind={event.event.allDay ? "days" : "minutes"}
+                onDay="On the event day"
+              />
+            </>
+          ) : (
+            <ExpiryFields value={draft} onChange={setDraft} />
+          )}
+          <ItemContentFields value={content} onChange={setContent} />
           {error ? (
             <Text
               accessibilityRole="alert"

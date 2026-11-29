@@ -39,7 +39,9 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
-    "start": "expo start",
+    "start": "node scripts/start.cjs development",
+    "start:dev": "node scripts/start.cjs development",
+    "start:prod": "node scripts/start.cjs production",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",

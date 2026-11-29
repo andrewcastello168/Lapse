@@ -36,7 +36,19 @@ export function OccurrenceRow({ event }: { event: TimelineOccurrence }) {
           {event.itemName}
         </Text>
         <Text style={{ color: c.muted, fontSize: 12 }}>
-          {formatDate(event.occurrenceDate)}
+          {event.itemKind === "EVENT"
+            ? event.allDay
+              ? formatDate(event.occurrenceDate) + " ? All day"
+              : event.startsAt
+                ? new Intl.DateTimeFormat("en-GB", {
+                    timeZone: event.timezone,
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  }).format(new Date(event.startsAt)) +
+                  " ? " +
+                  event.timezone
+                : formatDate(event.occurrenceDate)
+            : formatDate(event.occurrenceDate)}
           {event.projected
             ? " · Projection"
             : event.renewalMode === "MANUAL"

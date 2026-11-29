@@ -3,7 +3,8 @@ import { Text } from "@/components/typography";
 import { StorageImage } from "@/components/storage-image";
 import { useThemeColors } from "@/context/preferences";
 import { formatDate } from "@/utils/item-dates";
-import type { UserItem } from "@/types/models";
+import { EventRow } from "./event-row";
+import { isEvent, type TrackedItem, type UserItem } from "@/types/models";
 export function itemDueDate(item: UserItem) {
   return item.effective_expiry_date;
 }
@@ -39,10 +40,11 @@ export function ItemRow({
   item,
   onPress,
 }: {
-  item: UserItem;
+  item: TrackedItem;
   onPress: () => void;
 }) {
   const c = useThemeColors();
+  if (isEvent(item)) return <EventRow item={item} onPress={onPress} />;
   return (
     <Pressable
       accessibilityRole="button"

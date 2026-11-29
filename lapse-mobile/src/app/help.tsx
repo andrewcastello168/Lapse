@@ -7,6 +7,18 @@ import { Button, Input, Screen } from "@/components/ui";
 import { usePreferences } from "@/context/preferences";
 const articles = [
   [
+    "Events and all-day schedules",
+    "Choose Event in Add, then a category and template or custom event. Select the original start, timezone and optional end. Once-only events end without creating new dates. Recurring events keep their original anchor and calculate current and next occurrences. An event without an end is a point in time. All-day end dates are inclusive. Timed events keep their elapsed duration through clock changes; all-day events keep their calendar-day span.",
+  ],
+  [
+    "Event reminder times",
+    "Timed events use minutes before the start: at event time, 5, 15, 30, 60 or 1440 minutes, or up to ten custom offsets. The default is 15 minutes. All-day events use days before the date and the event?s reminder clock, default 09:00 on the day. Event timezones stay pinned when you travel. Choose the later repeated clock time explicitly if needed; nonexistent initial clocks must be adjusted. Delivery depends on OS power settings and network availability.",
+  ],
+  [
+    "Notes and notification messages",
+    "Notes are optional plain text, up to 4000 characters, and stay in item details. They never become notification content automatically. The separate optional notification message, up to 300 characters, can appear on the lock screen. Clear it to restore the default message.",
+  ],
+  [
     "Getting started",
     "Choose Add, select a category, then a catalog item or custom item. Enter a name and configure expiry. Review the API preview before saving. Custom items inherit category artwork. Use Help & tour on any screen to replay its contextual guide.",
   ],

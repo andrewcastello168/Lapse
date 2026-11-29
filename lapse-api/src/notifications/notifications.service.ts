@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Knex } from 'knex';
 import { DATABASE } from '../database/database.js';
+import { notificationContent } from '../expiration/notification-content.js';
 import type { UserItemRow } from '../expiration/models.js';
 import { deliveryPlan, type DeliveryPreferences } from './notification-plan.js';
 import type { DeviceDto, ItemNotificationDto } from './notifications.dto.js';
@@ -27,7 +28,7 @@ export class NotificationsService {
       initialized: !!saved,
       ...(saved ?? {
         enabled: true,
-        offsets: [7, 1, 0],
+        offsets: [1],
         hour: 9,
         timezone: 'UTC',
       }),
@@ -39,18 +40,10 @@ export class NotificationsService {
     } catch {
       throw new BadRequestException('Choose a valid timezone');
     }
-    await this.db('notification_preferences')
-      .insert({
-        user_id: userId,
-        enabled: value.enabled,
-        offsets: JSON.stringify(value.offsets),
-        hour: value.hour,
-        timezone: value.timezone,
-        next_check_at: this.db.fn.now(),
-        item_cursor: null,
-      })
-      .onConflict('user_id')
-      .merge();
+    await this.db.raw(
+      'SELECT public.lapse_save_reminder_preferences(?,?::jsonb)',
+      [userId, JSON.stringify(value)],
+    );
     return this.preferences(userId);
   }
   async device(userId: string, value: DeviceDto) {
@@ -103,7 +96,7 @@ export class NotificationsService {
   ) {
     if (
       !(await this.db('user_items')
-        .where({ id: itemId, user_id: userId })
+        .where({ id: itemId, user_id: userId, item_kind: 'EXPIRATION' })
         .first())
     )
       throw new NotFoundException('Item not found');
@@ -188,16 +181,8 @@ export class NotificationsService {
       await this.deliver(claimed);
       processed++;
     }
-    // Bounded retention; maintenance never touches user_items.
-    await this.db('notification_inbox')
-      .whereIn(
-        'id',
-        this.db('notification_inbox')
-          .select('id')
-          .where('created_at', '<', new Date(Date.now() - 90 * 86400000))
-          .limit(200),
-      )
-      .delete();
+    // Preserve pending delivery/receipt history; use the same bounded cleanup as Edge.
+    await this.db.raw('SELECT public.lapse_notification_cleanup()');
     return { configured: true, processed };
   }
   private async deliver(pref: DeliveryPreferences & { user_id: string }) {
@@ -227,6 +212,7 @@ export class NotificationsService {
   ) {
     const query = db('user_items')
       .where('user_id', pref.user_id)
+      .where('item_kind', 'EXPIRATION')
       .whereNot('expiry_type', 'NEVER')
       .orderBy('id')
       .limit(20)
@@ -269,8 +255,12 @@ export class NotificationsService {
       }
       for (const row of plan) {
         const id = `${pref.user_id}:${row.itemId}:${row.occurrence}:${row.offset}`;
-        const title = `${row.name} ${row.offset === 0 ? 'is due today' : 'is coming up'}`;
-        const body = `Due ${row.occurrence}`;
+        const { title, body } = notificationContent(
+          item,
+          row.occurrence,
+          row.offset,
+          'remote',
+        );
         await db('notification_inbox')
           .insert({
             id,

@@ -17,6 +17,7 @@ import { RenewUserItemDto } from './dto/renew-user-item.dto.js';
 import { derived, parseDate } from '../expiration/calendar.js';
 import type { UserItemRow } from '../expiration/models.js';
 import { withImages } from '../catalog-images.js';
+import { plainText } from '../expiration/notification-content.js';
 
 @Injectable()
 export class UserItemsService {
@@ -33,7 +34,8 @@ export class UserItemsService {
           "COALESCE(NULLIF(mi.image_path,''), mc.image_path) as image_path",
         ),
       )
-      .where('ui.user_id', userId);
+      .where('ui.user_id', userId)
+      .where('ui.item_kind', 'EXPIRATION');
   }
   private async present(row: UserItemRow, zone: string) {
     return withImages({ ...row, ...derived(row, zone) });
@@ -88,6 +90,8 @@ export class UserItemsService {
   }
   async create(userId: string, dto: CreateUserItemDto, zone = 'UTC') {
     const schedule = this.schedule(dto);
+    const notes = plainText(dto.notes, 4000);
+    const notificationMessage = plainText(dto.notificationMessage, 300, 1200);
     let mcId = dto.mcId;
     let itemName = dto.itemName?.trim();
     if (dto.miId != null) {
@@ -118,6 +122,8 @@ export class UserItemsService {
         mi_id: dto.miId ?? null,
         mc_id: mcId!,
         item_name: itemName!,
+        notes,
+        notification_message: notificationMessage,
         ...schedule,
       })
       .returning('id');
@@ -132,6 +138,14 @@ export class UserItemsService {
     dto: UpdateUserItemDto,
     zone = 'UTC',
   ) {
+    const content = {
+      ...(dto.notes !== undefined ? { notes: plainText(dto.notes, 4000) } : {}),
+      ...(dto.notificationMessage !== undefined
+        ? {
+            notification_message: plainText(dto.notificationMessage, 300, 1200),
+          }
+        : {}),
+    };
     if (dto.itemName !== undefined && typeof dto.itemName !== 'string')
       throw new BadRequestException('Enter a valid item name');
     await this.db.transaction(async (trx) => {
@@ -140,6 +154,15 @@ export class UserItemsService {
         .forUpdate()
         .first();
       if (!old) throw new NotFoundException('Item not found');
+      if (old.item_kind === 'EVENT')
+        throw new NotFoundException('Expiration item not found');
+      if (
+        dto.expectedVersion !== undefined &&
+        Number(old.version) !== dto.expectedVersion
+      )
+        throw new ConflictException(
+          'This item has changed. Refresh before saving',
+        );
       // Existing clients send a complete schedule with expiryType and omit
       // unused components. New descriptive/partial PATCH requests preserve it.
       const replacingSchedule = dto.expiryType !== undefined;
@@ -187,12 +210,14 @@ export class UserItemsService {
         .where({ id, user_id: userId })
         .update({
           ...next,
+          ...content,
           renewed_through: material ? null : old.renewed_through,
           ...(dto.mcId !== undefined ? { mc_id: dto.mcId } : {}),
           ...(dto.itemName !== undefined
             ? { item_name: dto.itemName.trim() }
             : {}),
           updated_at: trx.fn.now(),
+          version: trx.raw('version + 1'),
         });
     });
     return this.findOne(userId, id, zone);
@@ -210,6 +235,8 @@ export class UserItemsService {
         .forUpdate()
         .first();
       if (!item) throw new NotFoundException('Item not found');
+      if (item.item_kind === 'EVENT')
+        throw new BadRequestException('Events do not support renewal');
       if (
         item.expiry_type === 'NEVER' ||
         (item.expiry_type === 'RECURRING' && item.renewal_mode !== 'MANUAL')
@@ -231,6 +258,7 @@ export class UserItemsService {
           [item.expiry_type === 'ONCE' ? 'expiry_date' : 'renewed_through']:
             dto.new_expiry_date,
           updated_at: trx.fn.now(),
+          version: trx.raw('version + 1'),
         });
       if (!count)
         throw new ConflictException('This renewal was already handled');
@@ -238,7 +266,11 @@ export class UserItemsService {
     return this.findOne(userId, id, zone);
   }
   async remove(userId: string, id: string) {
-    if (!(await this.db('user_items').where({ id, user_id: userId }).del()))
+    if (
+      !(await this.db('user_items')
+        .where({ id, user_id: userId, item_kind: 'EXPIRATION' })
+        .del())
+    )
       throw new NotFoundException('Item not found');
     return { deleted: true };
   }

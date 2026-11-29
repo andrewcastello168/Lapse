@@ -1,3 +1,14 @@
+import { notificationContent } from "../../../lapse-api/src/expiration/notification-content.ts";
+import {
+  eventReminders,
+  type EventItem,
+} from "../../../lapse-api/src/expiration/events.ts";
+import {
+  effectiveEventOffsets,
+  nextDue,
+  type EventPreferences,
+  type ReminderRules,
+} from "../../../lapse-api/src/notifications/item-reminder-plan.ts";
 import {
   deliveryPlan,
   timezone,
@@ -10,6 +21,7 @@ export type Env = {
   jwtSecret: string;
   cronSecret?: string;
   scheduledEnabled?: boolean;
+  eventSchedulingEnabled?: boolean;
   expoAccessToken?: string;
 };
 type Claim = {
@@ -35,23 +47,33 @@ type Batch = {
     user_id: string;
     item_cursor: string | null;
   };
-  items: CalendarItem[];
+  items: (CalendarItem & { notification_message?: string | null })[];
   devices: { id: string }[];
   overrides: { item_id: string; mode: string; offsets: number[] }[];
   lease: string;
 };
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function preferences(value: unknown): DeliveryPreferences {
-  const p = value as Partial<DeliveryPreferences> | null;
+function preferences(value: unknown): EventPreferences {
+  const p = value as
+    | (Partial<DeliveryPreferences> & {
+        eventTimedOffsetsMinutes?: number[];
+        eventAllDayOffsetsDays?: number[];
+      })
+    | null;
+  const offsets = (values: number[] | undefined, max: number) =>
+    Array.isArray(values) &&
+    values.length <= 10 &&
+    new Set(values).size === values.length &&
+    values.every((n) => Number.isInteger(n) && n >= 0 && n <= max);
   if (
     !p ||
     typeof p.enabled !== "boolean" ||
-    !Array.isArray(p.offsets) ||
-    !p.offsets.length ||
-    p.offsets.length > 6 ||
-    new Set(p.offsets).size !== p.offsets.length ||
-    !p.offsets.every((n) => [0, 1, 3, 7, 14, 30].includes(n)) ||
+    !offsets(p.offsets, 365) ||
+    (p.eventTimedOffsetsMinutes !== undefined &&
+      !offsets(p.eventTimedOffsetsMinutes, 525600)) ||
+    (p.eventAllDayOffsetsDays !== undefined &&
+      !offsets(p.eventAllDayOffsetsDays, 365)) ||
     !Number.isInteger(p.hour) ||
     p.hour! < 0 ||
     p.hour! > 23 ||
@@ -59,7 +81,19 @@ function preferences(value: unknown): DeliveryPreferences {
   )
     throw new Error("invalid preferences");
   timezone(p.timezone);
-  return p as DeliveryPreferences;
+  // Select writable fields explicitly. Ownership always comes from the JWT.
+  return {
+    enabled: p.enabled,
+    offsets: [...p.offsets!],
+    hour: p.hour!,
+    timezone: p.timezone,
+    ...(p.eventTimedOffsetsMinutes === undefined
+      ? {}
+      : { event_timed_offsets_minutes: [...p.eventTimedOffsetsMinutes] }),
+    ...(p.eventAllDayOffsetsDays === undefined
+      ? {}
+      : { event_all_day_offsets_days: [...p.eventAllDayOffsetsDays] }),
+  };
 }
 export async function verifyJwt(
   token: string,
@@ -222,7 +256,7 @@ export function createNotificationsHandler(
         updated_at: string;
       }[]
     >(
-      `notification_attempts?state=eq.accepted&updated_at=lt.${encodeURIComponent(before)}&select=reminder_id,device_id,ticket,updated_at&order=updated_at.asc&limit=100`,
+      `notification_attempts?state=eq.accepted&updated_at=lt.${encodeURIComponent(before)}&or=(receipt_checked_at.is.null,receipt_checked_at.lt.${encodeURIComponent(before)})&select=reminder_id,device_id,ticket,updated_at&order=updated_at.asc&limit=100`,
     );
     const expired = rows.filter(
       (r) => Date.parse(r.updated_at) < Date.now() - 24 * 3600000,
@@ -237,6 +271,12 @@ export function createNotificationsHandler(
       );
     const pending = rows.filter((r) => !expired.includes(r));
     if (!pending.length) return;
+    await rpc("lapse_push_receipt_checked", {
+      p_rows: pending.map((r) => ({
+        id: r.reminder_id,
+        deviceId: r.device_id,
+      })),
+    });
     try {
       const response = await transport(
         "https://exp.host/--/api/v2/push/getReceipts",
@@ -303,6 +343,10 @@ export function createNotificationsHandler(
       return reply(400, { message: "Invalid request" });
     }
     const authorization = request.headers.get("authorization") ?? "";
+    const configured = () =>
+      body.protocolVersion === 2 &&
+      !!env.scheduledEnabled &&
+      !!env.eventSchedulingEnabled;
     if (body.action === "dispatch") {
       if (!env.cronSecret || authorization !== `Bearer ${env.cronSecret}`)
         return reply(401, { message: "Unauthorized" });
@@ -311,11 +355,87 @@ export function createNotificationsHandler(
           message:
             "Scheduled dispatch is disabled until physical-device verification",
         });
+      if (body.protocolVersion === 2 && !env.eventSchedulingEnabled)
+        return reply(409, {
+          message:
+            "Event dispatch is disabled until feature notification verification",
+        });
       try {
         await receipts();
         let pages = 0,
           sent = 0;
         const deadline = Date.now() + 18000;
+        // Event pointers are indexed and leased; each page is at most 10 devices ? 10 rules.
+        if (body.protocolVersion === 2 && env.eventSchedulingEnabled) {
+          while (pages < 5 && Date.now() < deadline) {
+            const batch = await rpc<{
+              item: EventItem;
+              preferences: EventPreferences;
+              rules: ReminderRules;
+              devices: { id: string }[];
+              moreDevices: boolean;
+              cutoff: string;
+              retryAt?: string | null;
+              lease: string;
+              generation: number;
+            } | null>("lapse_event_batch", {});
+            if (!batch) break;
+            const offsets = effectiveEventOffsets(
+              batch.item,
+              batch.preferences,
+              batch.rules,
+            );
+            const cutoff = Date.parse(batch.cutoff);
+            const plan = offsets.length
+              ? eventReminders(
+                  batch.item,
+                  offsets,
+                  cutoff - 86400000,
+                  cutoff,
+                ).filter((p) => Date.parse(p.expiresAt) > now())
+              : [];
+            const rows = plan.flatMap((p) =>
+              batch.devices.map((d) => ({ ...p, deviceId: d.id })),
+            );
+            const claims = rows.length
+              ? await rpc<Claim[]>("lapse_event_claim", {
+                  p_item: batch.item.id,
+                  p_lease: batch.lease,
+                  p_generation: batch.generation,
+                  p_rows: rows,
+                })
+              : [];
+            const status = await deliver(claims);
+            sent += status.length;
+            let next = nextDue(
+              batch.item,
+              batch.preferences,
+              batch.rules,
+              cutoff,
+            );
+            let retryAt = batch.retryAt ?? null;
+            if (status.some((s) => s.state === "retry")) {
+              const retry = new Date(now() + 60000).toISOString();
+              if (!retryAt || retryAt > retry) retryAt = retry;
+            }
+            if (retryAt && (!next || next > retryAt)) next = retryAt;
+            await rpc("lapse_event_finish", {
+              p_item: batch.item.id,
+              p_lease: batch.lease,
+              p_generation: batch.generation,
+              p_next: next,
+              p_cursor: batch.moreDevices
+                ? {
+                    cutoff: batch.cutoff,
+                    retryAt,
+                    deviceAfter: batch.devices.at(-1)!.id,
+                  }
+                : null,
+            });
+            pages++;
+          }
+          await rpc("lapse_notification_cleanup", {});
+        }
         while (pages < 10 && Date.now() < deadline) {
           const batch = await rpc<Batch | null>("lapse_push_batch", {});
           if (!batch) break;
@@ -352,10 +472,13 @@ export function createNotificationsHandler(
                   itemId: item.id,
                   occurrence: event.occurrence,
                   offset: event.offset,
-                  title:
-                    event.name +
-                    (event.offset === 0 ? " is due today" : " is coming up"),
-                  body: "Due " + event.occurrence,
+                  scheduledAt: event.instant,
+                  ...notificationContent(
+                    item,
+                    event.occurrence,
+                    event.offset,
+                    "remote",
+                  ),
                   itemSnapshot: item,
                   preferenceSnapshot: {
                     enabled: pref.enabled,
@@ -426,18 +549,57 @@ export function createNotificationsHandler(
         } catch {
           return reply(400, { message: "Invalid notification preferences" });
         }
-        await rpc("lapse_push_register", {
-          p_user: user.sub,
-          p_device: deviceId,
-          p_token: body.token,
-          p_enabled: body.enabled,
-          p_preferences: pref,
-          p_version: user.ver,
-        });
+        if (body.protocolVersion !== undefined && body.protocolVersion !== 2)
+          return reply(400, { message: "Unsupported notification protocol" });
+        if (body.protocolVersion !== 2)
+          await rpc("lapse_push_handoff", {
+            p_user: user.sub,
+            p_device: deviceId,
+            p_version: user.ver,
+            p_ready: false,
+          });
+        await rpc(
+          body.protocolVersion === 2
+            ? "lapse_push_register_v2"
+            : "lapse_push_register",
+          {
+            p_user: user.sub,
+            p_device: deviceId,
+            p_token: body.token,
+            p_enabled: body.enabled,
+            p_preferences: pref,
+            p_version: user.ver,
+          },
+        );
         return reply(200, {
           registered: true,
-          configured: !!env.scheduledEnabled,
+          protocolVersion: body.protocolVersion === 2 ? 2 : 1,
+          configured: configured(),
         });
+      }
+      if (body.action === "handoff") {
+        if (
+          body.protocolVersion !== 2 ||
+          !uuid.test(deviceId) ||
+          typeof body.ready !== "boolean"
+        )
+          return reply(400, { message: "Invalid notification handoff" });
+        if (body.ready && !configured())
+          return reply(409, {
+            message: "Scheduled notifications are unavailable",
+          });
+        const updated = await rpc<boolean>("lapse_push_handoff", {
+          p_user: user.sub,
+          p_device: deviceId,
+          p_version: user.ver,
+          p_ready: body.ready,
+        });
+        return updated
+          ? reply(200, { ready: body.ready })
+          : reply(404, {
+              message:
+                "Register this device before enabling scheduled notifications",
+            });
       }
       if (body.action === "unregister") {
         if (!uuid.test(deviceId))
@@ -454,13 +616,15 @@ export function createNotificationsHandler(
           `notification_preferences?user_id=eq.${user.sub}&limit=1`,
         );
         return reply(200, {
-          configured: !!env.scheduledEnabled,
+          configured: configured(),
           initialized: !!rows[0],
           ...(rows[0] ?? {
             enabled: true,
-            offsets: [7, 1, 0],
+            offsets: body.protocolVersion === 2 ? [1] : [7, 1, 0],
             hour: 9,
             timezone: "UTC",
+            event_timed_offsets_minutes: [15],
+            event_all_day_offsets_days: [0],
           }),
         });
       }
@@ -471,17 +635,10 @@ export function createNotificationsHandler(
         } catch {
           return reply(400, { message: "Invalid notification preferences" });
         }
-        await db(
-          `notification_preferences?on_conflict=user_id`,
-          "POST",
-          {
-            user_id: user.sub,
-            ...pref,
-            item_cursor: null,
-            next_check_at: new Date().toISOString(),
-          },
-          "resolution=merge-duplicates,return=representation",
-        );
+        await rpc("lapse_save_reminder_preferences", {
+          p_user: user.sub,
+          p_preferences: pref,
+        });
         return reply(200, { saved: true });
       }
       if (body.action === "inbox") {
@@ -498,7 +655,10 @@ export function createNotificationsHandler(
         if (
           id !== undefined &&
           (typeof id !== "string" ||
-            !id.startsWith(user.sub + ":") ||
+            !(
+              id.startsWith(user.sub + ":") ||
+              id.startsWith("evt:" + user.sub + ":")
+            ) ||
             id.length > 255)
         )
           return reply(400, { message: "Invalid notification" });

@@ -1,7 +1,11 @@
 import Constants from "expo-constants";
-import { reminderTransport } from "@/services/reminder-transport";
 import { readLocal, writeLocal } from "@/utils/local";
-import { registerPush, sendTestPush } from "@/services/push-device";
+import {
+  registerPush,
+  sendTestPush,
+  NotificationProtocolError,
+  setScheduledHandoff,
+} from "@/services/push-device";
 import {
   createContext,
   useCallback,
@@ -17,11 +21,11 @@ import { usePreferences } from "@/context/preferences";
 import { api, ApiError, getSession, subscribeItems } from "@/services/api";
 import {
   inboxEntry,
-  cancelItemReminders,
   Notifications,
   permission,
   readInbox,
   reconcileReminders,
+  cancelItemReminders,
   writeInbox,
   type InboxEntry,
 } from "@/services/notifications";
@@ -55,20 +59,22 @@ export function NotificationsProvider({
 function DeviceNotifications({ children }: { children: React.ReactNode }) {
   const { user, initializing } = useAuth();
   const prefs = usePreferences();
-  const updatePreferences = prefs.update;
   const [testing, setTesting] = useState(false);
   const [testMessage, setTestMessage] = useState("");
   const [status, setStatus] = useState<Permission>("undetermined");
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
-  const generation = useRef(0);
   const remoteHydrated = useRef(false);
-  const serverActive = useRef(false);
   const inboxRef = useRef<InboxEntry[]>([]);
   const merge = useCallback(
     async (entry: InboxEntry) => {
-      if (!user || !entry.id.startsWith(user.id + ":")) return;
+      if (
+        !user ||
+        (!entry.id.startsWith(user.id + ":") &&
+          !entry.id.startsWith("evt:" + user.id + ":"))
+      )
+        return;
       const existing = inboxRef.current.find((row) => row.id === entry.id);
       const entries = [
         existing ?? entry,
@@ -84,151 +90,267 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     },
     [user],
   );
-  const sync = useCallback(async () => {
-    if (initializing || !prefs.ready) return;
-    const version = ++generation.current;
-    setSyncing(true);
-    setError("");
-    const current = () =>
-      version === generation.current && getSession()?.user.id === user?.id;
-    try {
+  const latestPrefs = useRef(prefs);
+  useEffect(() => {
+    latestPrefs.current = prefs;
+  }, [prefs]);
+  const accountId = user?.id;
+  const mounted = useRef(true);
+  const inboxFetchedAt = useRef(0);
+  const remoteSnapshot = useRef<
+    Awaited<ReturnType<typeof api.notificationPreferences>> | undefined
+  >(undefined);
+  const remoteFetchedAt = useRef(0);
+  const deliveryState = useRef<string | null | undefined>(undefined);
+  const lastPlan = useRef("");
+  const lastRegistration = useRef(0);
+  const lastPermission = useRef<Permission | undefined>(undefined);
+  const work = useRef<Promise<void> | undefined>(undefined);
+  const queued = useRef<
+    "settings" | "foreground" | "item" | "manual" | "token" | undefined
+  >(undefined);
+
+  const syncOnce = useCallback(
+    async (reason: NonNullable<typeof queued.current>) => {
+      if (!accountId) {
+        await reconcileReminders([]);
+        return;
+      }
+      const current = () =>
+        mounted.current && getSession()?.user.id === accountId;
+      let preferences = latestPrefs.current;
+      if (!preferences.ready || !current()) return;
+      const explicit = reason === "manual" || reason === "token";
+      if (reason === "item" && deliveryState.current === "active") return;
       const allowed = await permission();
       if (!current()) return;
+      const permissionChanged = lastPermission.current !== allowed;
+      lastPermission.current = allowed;
       setStatus(allowed);
-      // Explicit disable and OS denial work even when remote requests fail.
-      if (!user || !prefs.remindersEnabled || allowed === "denied")
+      if (deliveryState.current === undefined) {
+        deliveryState.current = await readLocal("lapse.push.v2." + accountId);
+        if (!current()) return;
+      }
+      const mustRemove = !preferences.remindersEnabled || allowed === "denied";
+      if (
+        mustRemove &&
+        (permissionChanged || deliveryState.current !== "inactive" || explicit)
+      ) {
         await reconcileReminders([]);
-      if (user) {
-        serverActive.current =
-          (await readLocal(`lapse.push.${user.id}`)) === "active";
-        try {
-          const remote = await api.notificationPreferences();
-          if (!current()) return;
-          // Preferences/inbox do not depend on the scheduled-dispatch release gate.
-          if (!remoteHydrated.current) {
-            remoteHydrated.current = true;
-            if (remote.initialized && prefs.notificationRevision === 0) {
-              updatePreferences({
-                remindersEnabled: remote.enabled,
-                reminderOffsets: remote.offsets,
-                reminderHour: remote.hour,
+        lastPlan.current = "";
+        await registerPush(false);
+        if (!current()) return;
+        await writeLocal("lapse.push.v2." + accountId, "inactive");
+        deliveryState.current = "inactive";
+      }
+      const fetchRemote =
+        explicit ||
+        !remoteSnapshot.current ||
+        (reason === "foreground" &&
+          Date.now() - remoteFetchedAt.current > 60000);
+      if (
+        explicit ||
+        (reason !== "item" && Date.now() - inboxFetchedAt.current > 60000)
+      ) {
+        inboxFetchedAt.current = Date.now();
+        void api
+          .notificationInbox()
+          .then(({ data }) => {
+            if (!current()) return;
+            const local = new Map(
+              inboxRef.current.map((entry) => [entry.id, entry]),
+            );
+            for (const row of data)
+              local.set(row.id, {
+                id: row.id,
+                itemId: row.item_id ?? "",
+                title: row.title,
+                body: row.body,
+                date: row.created_at,
+                read: !!row.read_at || local.get(row.id)?.read === true,
               });
-              return;
+            const entries = [...local.values()]
+              .sort((a, b) => b.date.localeCompare(a.date))
+              .slice(0, 200);
+            inboxRef.current = entries;
+            setInbox(entries);
+            return writeInbox(accountId, entries);
+          })
+          .catch(() => {});
+      }
+      try {
+        const remote = fetchRemote
+          ? await api.notificationPreferences()
+          : remoteSnapshot.current!;
+        if (!current()) return;
+        remoteSnapshot.current = remote;
+        if (fetchRemote) remoteFetchedAt.current = Date.now();
+        if (!remoteHydrated.current) {
+          remoteHydrated.current = true;
+          if (remote.initialized && preferences.notificationRevision === 0) {
+            const values = {
+              remindersEnabled: remote.enabled,
+              reminderOffsets: remote.offsets,
+              reminderHour: remote.hour,
+              eventReminderMinutes: remote.event_timed_offsets_minutes ?? [15],
+              allDayReminderDays: remote.event_all_day_offsets_days ?? [0],
+            };
+            preferences.hydrateReminders(values);
+            preferences = { ...preferences, ...values };
+          }
+        }
+        const values = {
+          enabled: preferences.remindersEnabled,
+          offsets: preferences.reminderOffsets,
+          hour: preferences.reminderHour,
+          timezone: preferences.timezone,
+          eventTimedOffsetsMinutes: preferences.eventReminderMinutes,
+          eventAllDayOffsetsDays: preferences.allDayReminderDays,
+        };
+        const same = (a: number[], b: number[]) =>
+          [...a].sort((x, y) => x - y).join() ===
+          [...b].sort((x, y) => x - y).join();
+        if (
+          !remote.initialized ||
+          remote.enabled !== values.enabled ||
+          remote.hour !== values.hour ||
+          (remote.timezone && remote.timezone !== values.timezone) ||
+          !same(remote.offsets, values.offsets) ||
+          !same(
+            remote.event_timed_offsets_minutes ?? [15],
+            values.eventTimedOffsetsMinutes,
+          ) ||
+          !same(
+            remote.event_all_day_offsets_days ?? [0],
+            values.eventAllDayOffsetsDays,
+          )
+        ) {
+          await api.saveNotificationPreferences(values);
+          if (!current()) return;
+          remoteSnapshot.current = {
+            ...remote,
+            ...values,
+            initialized: true,
+            event_timed_offsets_minutes: values.eventTimedOffsetsMinutes,
+            event_all_day_offsets_days: values.eventAllDayOffsetsDays,
+          };
+        }
+        if (!values.enabled || allowed === "denied") return;
+        if (remote.configured && allowed === "granted") {
+          if (
+            deliveryState.current !== "active" ||
+            reason === "token" ||
+            permissionChanged ||
+            Date.now() - lastRegistration.current > 6 * 3600000
+          ) {
+            const registered = await registerPush(true, values);
+            if (!current()) return;
+            if (registered) {
+              if (deliveryState.current !== "active") {
+                await reconcileReminders([]);
+                if (!current()) return;
+              }
+              await writeLocal("lapse.push.v2." + accountId, "pending");
+              deliveryState.current = "pending";
+              if (!current()) return;
+              await setScheduledHandoff(true);
+              if (!current()) return;
+              await writeLocal("lapse.push.v2." + accountId, "active");
+              deliveryState.current = "active";
+              lastRegistration.current = Date.now();
+              lastPlan.current = "";
             }
           }
-          await api.saveNotificationPreferences({
-            enabled: prefs.remindersEnabled,
-            offsets: prefs.reminderOffsets,
-            hour: prefs.reminderHour,
-            timezone: prefs.timezone,
-          });
-          if (!current()) return;
-          const remoteInbox = await api.notificationInbox();
-          if (!current()) return;
-          const entries: InboxEntry[] = remoteInbox.data.map((row) => ({
-            id: row.id,
-            itemId: row.item_id ?? "",
-            title: row.title,
-            body: row.body,
-            date: row.created_at,
-            read: !!row.read_at,
-          }));
-          inboxRef.current = entries;
-          setInbox(entries);
-          await writeInbox(user.id, entries);
-          const registered =
-            allowed === "granted" && prefs.remindersEnabled
-              ? await registerPush(true, {
-                  enabled: prefs.remindersEnabled,
-                  offsets: prefs.reminderOffsets,
-                  hour: prefs.reminderHour,
-                  timezone: prefs.timezone,
-                })
-              : false;
-          if (!current()) return;
-          if (allowed === "denied" || !prefs.remindersEnabled)
-            await registerPush(false);
-          if (!current()) return;
           if (
-            reminderTransport(
-              remote.configured,
-              registered &&
-                (await readLocal(`lapse.push.verified.${user.id}`)) ===
-                  "received",
-              serverActive.current,
-            ) === "server"
-          ) {
-            serverActive.current = true;
-            await writeLocal(`lapse.push.${user.id}`, "active");
-            await reconcileReminders([]);
-            return;
-          }
-          if (!remote.configured) {
-            serverActive.current = false;
-            await writeLocal(`lapse.push.${user.id}`, "inactive");
-          }
-        } catch (reason) {
-          if (!current()) return;
-          setError(
-            reason instanceof ApiError && reason.status === 401
-              ? "Unable to confirm your notification session. Retry when connected. If this continues, sign in again."
-              : "Unable to sync notification settings. Your choices are kept on this device. Please retry.",
-          );
-          // An outage never reactivates a duplicate local queue after switching.
-          if (reminderTransport(null, false, serverActive.current) === "server")
+            deliveryState.current === "active" ||
+            deliveryState.current === "pending"
+          )
             return;
         }
-      }
-      if (
-        !current() ||
-        !user ||
-        !prefs.remindersEnabled ||
-        allowed !== "granted"
-      )
-        return;
-      const plans = await Promise.all(
-        prefs.reminderOffsets.map((offset) =>
-          api.reminders(offset, prefs.reminderHour, prefs.timezone),
-        ),
-      );
-      const reminders = plans
-        .flatMap((plan) => plan.data)
-        .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
-        .slice(0, 60);
-      if (!current()) return;
-      if (Platform.OS !== "web") {
-        const presented = await Notifications.getPresentedNotificationsAsync();
-        for (const notification of presented) {
+        if (
+          deliveryState.current === "active" ||
+          deliveryState.current === "pending"
+        ) {
+          await setScheduledHandoff(false);
           if (!current()) return;
-          const entry = inboxEntry(notification);
-          if (entry) await merge(entry);
+          await writeLocal("lapse.push.v2." + accountId, "inactive");
+          deliveryState.current = "inactive";
         }
-      }
-      if (!current()) return;
-      await reconcileReminders(
-        reminders,
-        inboxRef.current.map((row) => row.id),
-      );
-    } catch {
-      if (current())
+      } catch (reason) {
+        if (!current()) return;
+        if (reason instanceof NotificationProtocolError) {
+          deliveryState.current = "inactive";
+          await writeLocal("lapse.push.v2." + accountId, "inactive");
+        }
         setError(
-          "Unable to update reminders. Check your connection and notification settings.",
+          reason instanceof ApiError && reason.status === 401
+            ? "Sign in again if reminders cannot connect."
+            : "Reminders couldn’t connect. Existing reminders are kept. Tap Retry in Settings.",
         );
+        if (
+          deliveryState.current === "active" ||
+          deliveryState.current === "pending"
+        )
+          return;
+      }
+      if (!current() || allowed !== "granted" || !preferences.remindersEnabled)
+        return;
+      const { data } = await api.localReminders(
+        preferences.reminderOffsets,
+        preferences.reminderHour,
+        preferences.timezone,
+        preferences.eventReminderMinutes,
+        preferences.allDayReminderDays,
+      );
+      if (!current()) return;
+      const signature = JSON.stringify(
+        data.map((row) => [row.id, row.scheduledAt, row.title, row.body]),
+      );
+      if (signature !== lastPlan.current || explicit) {
+        await reconcileReminders(
+          data,
+          inboxRef.current.map((row) => row.id),
+        );
+        if (current()) lastPlan.current = signature;
+      }
+    },
+    [accountId],
+  );
+
+  const enqueue = useCallback(
+    (reason: NonNullable<typeof queued.current>) => {
+      if (!queued.current || ["manual", "token", "settings"].includes(reason))
+        queued.current = reason;
+      if (work.current) return work.current;
+      work.current = Promise.resolve()
+        .then(async () => {
+          while (queued.current && mounted.current) {
+            const next = queued.current;
+            queued.current = undefined;
+            try {
+              await syncOnce(next);
+            } catch {
+              if (mounted.current)
+                setError("Unable to update reminders. Tap Retry in Settings.");
+            }
+          }
+        })
+        .finally(() => {
+          work.current = undefined;
+        });
+      return work.current;
+    },
+    [syncOnce],
+  );
+  const sync = useCallback(async () => {
+    setSyncing(true);
+    setError("");
+    try {
+      await enqueue("manual");
     } finally {
-      if (version === generation.current) setSyncing(false);
+      setSyncing(false);
     }
-  }, [
-    initializing,
-    prefs.ready,
-    prefs.notificationRevision,
-    updatePreferences,
-    prefs.remindersEnabled,
-    prefs.reminderOffsets,
-    prefs.reminderHour,
-    prefs.timezone,
-    user,
-    merge,
-  ]);
+  }, [enqueue]);
   useEffect(() => {
     let active = true;
     if (user)
@@ -242,39 +364,63 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [user]);
+  const preferenceKey = JSON.stringify([
+    prefs.remindersEnabled,
+    prefs.reminderOffsets,
+    prefs.reminderHour,
+    prefs.timezone,
+    prefs.eventReminderMinutes,
+    prefs.allDayReminderDays,
+  ]);
   useEffect(() => {
-    const invalidate = () => {
-      generation.current++;
-    };
-    const startup = setTimeout(() => void sync(), 0);
+    if (!initializing && prefs.ready) void enqueue("settings");
+  }, [enqueue, initializing, prefs.ready, preferenceKey]);
+  useEffect(() => {
+    mounted.current = true;
     const unsubscribe = subscribeItems((change) => {
-      generation.current++;
+      if (deliveryState.current === "active") return;
       void (async () => {
-        if (change.itemId) await cancelItemReminders(change.itemId);
-        await sync();
+        if (change.cancelReminders && change.itemId) {
+          await cancelItemReminders(change.itemId);
+          lastPlan.current = "";
+        }
+        await enqueue("item");
       })().catch(() => setError("Unable to update reminders on this device"));
     });
+    let lastForeground = 0;
     const app = AppState.addEventListener("change", (state) => {
-      if (state === "active") void sync();
+      if (state === "active" && Date.now() - lastForeground > 15000) {
+        lastForeground = Date.now();
+        void enqueue("foreground");
+      }
     });
+    let seenToken: string | undefined;
     const tokens =
-      Platform.OS !== "web" && Constants.executionEnvironment !== "storeClient"
-        ? Notifications.addPushTokenListener(() => {
-            void sync();
+      accountId &&
+      Platform.OS !== "web" &&
+      Constants.executionEnvironment !== "storeClient"
+        ? Notifications.addPushTokenListener((token) => {
+            if (seenToken === token.data) return;
+            const initialToken = seenToken === undefined;
+            seenToken = token.data;
+            if (!initialToken || !work.current) void enqueue("token");
           })
         : null;
     const timer = setInterval(() => {
-      if (AppState.currentState === "active") void sync();
+      if (
+        AppState.currentState === "active" &&
+        deliveryState.current !== "active"
+      )
+        void enqueue("item");
     }, 6 * 3600000);
     return () => {
+      mounted.current = false;
       tokens?.remove();
       unsubscribe();
       app.remove();
       clearInterval(timer);
-      clearTimeout(startup);
-      invalidate();
     };
-  }, [sync]);
+  }, [accountId, enqueue]);
   useEffect(() => {
     if (
       initializing ||
@@ -309,7 +455,12 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     );
     const open = (response: Notifications.NotificationResponse) => {
       const entry = inboxEntry(response.notification);
-      if (entry && user && entry.id.startsWith(user.id + ":")) {
+      if (
+        entry &&
+        user &&
+        (entry.id.startsWith(user.id + ":") ||
+          entry.id.startsWith("evt:" + user.id + ":"))
+      ) {
         if (response.notification.request.content.data?.test === true) {
           setTestMessage("Remote push opened on this device.");
           void writeLocal(`lapse.push.verified.${user.id}`, "received").catch(

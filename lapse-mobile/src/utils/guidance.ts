@@ -6,6 +6,10 @@ export function tourKey(userId: string, path: string, section = "") {
 }
 export function tourExplanation(name: string) {
   const label = name.toLowerCase();
+  if (label.includes("event"))
+    return "Events keep their original start and timezone. Once events end; recurring events calculate current and next occurrences. Choose timed or all-day reminders on the event detail screen.";
+  if (label.includes("notes"))
+    return "Notes stay in item details and never appear in push notifications. Use the separate notification message field for lock-screen content.";
   if (label.includes("filter"))
     return "Choose 7 days to 12 months, or All. Overdue stays visible separately. Counts distinguish items from scheduled occurrences.";
   if (label.includes("notification") || label.includes("remind"))

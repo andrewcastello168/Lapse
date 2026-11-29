@@ -59,3 +59,19 @@ test("upgrade retains local reminders until registration, and outages cannot cre
   assert.equal(reminderTransport(true, false, true), "server");
   assert.equal(reminderTransport(false, false, true), "local");
 });
+
+test("message-only edits replace scheduled content while private notes do not", () => {
+  const original = { ...row, title: "Passport is coming up", body: "Bring ID" };
+  const current = [
+    { id: "lapse:" + row.id, fingerprint: reminderFingerprint(original) },
+  ];
+  const changed = { ...original, body: "Bring original ID" };
+  assert.deepEqual(reminderDiff(current, [changed]), {
+    cancel: ["lapse:" + row.id],
+    schedule: [changed],
+  });
+  assert.deepEqual(
+    reminderDiff(current, [{ ...original, notes: "Private edit" }]),
+    { cancel: [], schedule: [] },
+  );
+});

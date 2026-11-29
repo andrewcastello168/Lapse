@@ -99,9 +99,16 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
       const require = createRequire(import.meta.url);
       if (!(await trx.schema.hasTable('notification_preferences')))
         await require('../migrations/202611160001_notifications.cjs').up(trx);
-      await require('../migrations/202611170001_edge_notifications.cjs').up(
-        trx,
-      );
+      if (
+        !(
+          await trx.raw(
+            "SELECT to_regprocedure('public.lapse_push_batch()') IS NOT NULL AS present",
+          )
+        ).rows[0].present
+      )
+        await require('../migrations/202611170001_edge_notifications.cjs').up(
+          trx,
+        );
       await require('../migrations/202611180001_edge_data_api_security.cjs').up(
         trx,
       );
@@ -391,7 +398,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
       await request(server)
         .patch('/notifications/preferences')
         .set('Authorization', 'Bearer ' + access)
-        .send({ enabled: true, offsets: [2], hour: 9, timezone: 'UTC' })
+        .send({ enabled: true, offsets: [366], hour: 9, timezone: 'UTC' })
         .expect(400);
       await request(server)
         .post('/notifications/devices')
@@ -491,6 +498,10 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         token: 'ExpoPushToken[device_b]',
         enabled: true,
       });
+      // A long-lived test transaction freezes now(), unlike separate live requests.
+      await trx('notification_preferences')
+        .where('user_id', userId)
+        .update({ next_check_at: new Date(0) });
       const transport = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response(
           JSON.stringify({
@@ -676,6 +687,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         itemId: created.body.id,
         occurrence: '2030-01-31',
         offset: 0,
+        scheduledAt: '2030-01-31T09:00:00Z',
         title: 'Due',
         body: 'Due',
         itemSnapshot: snapshot,
@@ -687,6 +699,17 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         },
         overrideSnapshot: { mode: 'INHERIT', offsets: [] },
       };
+      expect(await call([reminder])).toHaveLength(0);
+      await trx('notification_devices')
+        .where('id', edgeDevice)
+        .update({ protocol_version: 2 });
+      await trx.raw('select public.lapse_push_handoff(?,?,0,true)', [
+        userId,
+        edgeDevice,
+      ]);
+      expect(
+        await call([{ ...reminder, scheduledAt: '2020-01-31T09:00:00Z' }]),
+      ).toHaveLength(0);
       expect(await call([reminder])).toHaveLength(1);
       expect(await call([reminder])).toHaveLength(0);
       await trx('user_items')

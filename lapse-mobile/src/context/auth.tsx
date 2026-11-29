@@ -1,5 +1,6 @@
 import { bounded } from "@/utils/local";
 import { unregisterPush } from "@/services/push-device";
+import { usePathname } from "expo-router";
 import {
   createContext,
   useCallback,
@@ -31,6 +32,8 @@ type AuthContextValue = {
 };
 const Context = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const [entryPath] = useState(path);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -45,10 +48,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!active) return;
       if (stored) {
         setSession(stored);
-        setApiTimezone(
+        const timezone =
           stored.user.timezone ??
-            Intl.DateTimeFormat().resolvedOptions().timeZone,
-        );
+          Intl.DateTimeFormat().resolvedOptions().timeZone ??
+          "UTC";
+        setApiTimezone(timezone);
+        if (entryPath === "/" || entryPath === "/items")
+          void api.trackedItems(timezone).catch(() => {});
       }
       // Navigation must never wait for the network, even for a saved session.
       setInitializing(false);
@@ -59,6 +65,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .then(async (profile) => {
           const current = getSession();
           if (active && current?.user.id === expectedUser) {
+            if (
+              current.user.name === profile.name &&
+              current.user.email === profile.email &&
+              current.user.timezone === profile.timezone
+            )
+              return;
             const next = { ...current, user: profile };
             setSession(next);
             await writeSession(next);
@@ -72,7 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [entryPath]);
   const establish = async (next: AuthSession) => {
     setSession(next);
     await bounded(writeSession(next), undefined);

@@ -51,6 +51,7 @@ App branding belongs in `lapse-mobile/assets/images/`. The bucket stores categor
 ## Documentation
 - [Agent guidelines](AGENTS.md)
 - [Product requirements](docs/REQUIREMENTS.md)
+- [JARVIS delegated integration and isolated local verification](docs/JARVIS_INTEGRATION.md)
 - [Mobile design reference](docs/design/mobile-mockup.png)
 
 Actual environment names, scripts, ports, migration state and implemented endpoints must be verified against source code; they were not available when this document was drafted.

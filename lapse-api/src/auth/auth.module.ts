@@ -30,6 +30,6 @@ import { MailService } from './mail.service.js';
 
   controllers: [AuthController],
   providers: [AuthService, JwtAuthGuard, AuthRateGuard, MailService],
-  exports: [JwtAuthGuard, JwtModule],
+  exports: [AuthService, JwtAuthGuard, JwtModule],
 })
 export class AuthModule {}

@@ -182,6 +182,9 @@ export type EventItem = Pick<
 export type TrackedItem = UserItem | EventItem;
 export const isEvent = (item: TrackedItem): item is EventItem =>
   item.item_kind === "EVENT";
+export const needsAttention = (item: TrackedItem): boolean =>
+  !isEvent(item) &&
+  ["OVERDUE", "DUE_TODAY", "EXPIRING_SOON"].includes(item.expiration_status);
 export type EventItemInput = {
   itemKind: "EVENT";
   miId?: number | string;

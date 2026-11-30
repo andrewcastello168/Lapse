@@ -68,7 +68,9 @@ export class TimelineService {
       limit,
       hasMore: offset + limit < events.length,
       data: await Promise.all(
-        events.slice(offset, offset + limit).map(withImages),
+        events
+          .slice(offset, offset + limit)
+          .map((row) => withImages(row, this.db)),
       ),
     };
   }

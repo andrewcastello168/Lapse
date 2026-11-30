@@ -1,5 +1,5 @@
-import { router, useLocalSearchParams } from "expo-router";
-import { useMemo, useState, useEffect } from "react";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useMemo, useState, useEffect } from "react";
 import { FlatList, Pressable, ScrollView, View } from "react-native";
 import { Text, TextInput } from "@/components/typography";
 import { Search } from "lucide-react-native";
@@ -9,10 +9,11 @@ import { ItemRow } from "@/components/item-row";
 import { useTrackedItems } from "@/hooks/use-tracked-items";
 import { useThemeColors } from "@/context/preferences";
 import { api } from "@/services/api";
-import { isEvent } from "@/types/models";
+import { isEvent, needsAttention } from "@/types/models";
 import type { Category } from "@/types/models";
 const filters = [
   "All",
+  "Needs attention",
   "Expirations",
   "Events",
   "Ongoing",
@@ -24,7 +25,11 @@ const filters = [
 ] as const;
 export default function Items() {
   const c = useThemeColors();
-  const params = useLocalSearchParams<{ category?: string; filter?: string }>();
+  const params = useLocalSearchParams<{
+    category?: string;
+    filter?: string;
+    clearSearch?: string;
+  }>();
   const { items, loading, error, reload } = useTrackedItems();
   const [search, setSearch] = useState("");
   const filter = filters.includes(params.filter as (typeof filters)[number])
@@ -34,6 +39,17 @@ export default function Items() {
   const category = params.category ?? "All";
   const setCategory = (value: string) => router.setParams({ category: value });
   const [categories, setCategories] = useState<Category[]>([]);
+  const hasFilters = !!search || filter !== "All" || category !== "All";
+  const showAttentionEmpty =
+    filter === "Needs attention" && category === "All" && !search;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (params.clearSearch !== "1") return;
+      setSearch("");
+      router.setParams({ clearSearch: undefined });
+    }, [params.clearSearch]),
+  );
 
   useEffect(() => {
     api
@@ -58,6 +74,7 @@ export default function Items() {
                 (filter === "Past events" && item.event_status === "ENDED")
               : filter === "All" ||
                 filter === "Expirations" ||
+                (filter === "Needs attention" && needsAttention(item)) ||
                 (filter === "Overdue" &&
                   item.expiration_status === "OVERDUE") ||
                 (filter === "Due soon" &&
@@ -203,14 +220,18 @@ export default function Items() {
             retry={reload}
             empty={!loading && !error}
             title={
-              search || filter !== "All" || category !== "All"
-                ? "No matching items"
-                : "Your dates, all in one place"
+              showAttentionEmpty
+                ? "You’re all caught up"
+                : hasFilters
+                  ? "No matching items"
+                  : "Your dates, all in one place"
             }
             message={
-              search || filter !== "All" || category !== "All"
-                ? "Try a different search or filter."
-                : "Use the + button to track your first item."
+              showAttentionEmpty
+                ? "Overdue items and items due soon will appear here."
+                : hasFilters
+                  ? "Try a different search or filter."
+                  : "Use the + button to track your first item."
             }
           />
         }

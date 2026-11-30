@@ -32,6 +32,6 @@ export class CategoriesService {
         'others',
       ])
       .orderBy('id');
-    return Promise.all(rows.map(withImages));
+    return Promise.all(rows.map((row) => withImages(row, this.db)));
   }
 }

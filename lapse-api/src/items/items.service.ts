@@ -14,13 +14,13 @@ export class ItemsService {
 
   // GET /items?categoryId=2&search=spo
   async findAll({ categoryId, search }: QueryItemsDto) {
-    const rows = await this.db<{
+    const rows: {
       id: string;
       mc_id: number;
       name: string;
       image_path: string | null;
       category_image_path: string | null;
-    }>('master_items as mi')
+    }[] = await this.db('master_items as mi')
       .leftJoin('master_categories as mc', 'mi.mc_id', 'mc.id')
       .select(
         'mi.id',
@@ -57,6 +57,6 @@ export class ItemsService {
         }
       })
       .orderBy('mi.name', 'asc');
-    return Promise.all(rows.map(withImages));
+    return Promise.all(rows.map((row) => withImages(row, this.db)));
   }
 }

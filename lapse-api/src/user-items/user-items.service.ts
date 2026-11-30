@@ -38,7 +38,7 @@ export class UserItemsService {
       .where('ui.item_kind', 'EXPIRATION');
   }
   private async present(row: UserItemRow, zone: string) {
-    return withImages({ ...row, ...derived(row, zone) });
+    return withImages({ ...row, ...derived(row, zone) }, this.db);
   }
   async findAll(userId: string, zone = 'UTC') {
     const rows = await this.query(userId).orderBy('ui.id', 'desc');

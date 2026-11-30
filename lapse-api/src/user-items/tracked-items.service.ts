@@ -88,15 +88,18 @@ export class TrackedItemsService {
   }
   async present(row: TrackedRow, zone: string) {
     if (row.item_kind === 'EXPIRATION')
-      return withImages({ ...row, ...derived(row, zone) });
+      return withImages({ ...row, ...derived(row, zone) }, this.db);
     const item = this.asEvent(row),
       summary = eventSummary(item);
-    return withImages({
-      ...row,
-      repeat_mode: row.expiry_type,
-      ...summary,
-      anchor_occurrence: eventOccurrence(item, 0),
-    });
+    return withImages(
+      {
+        ...row,
+        repeat_mode: row.expiry_type,
+        ...summary,
+        anchor_occurrence: eventOccurrence(item, 0),
+      },
+      this.db,
+    );
   }
   async findOne(userId: string, id: string, zone = 'UTC') {
     const row = await this.query(userId)

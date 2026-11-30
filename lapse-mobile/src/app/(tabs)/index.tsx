@@ -15,6 +15,7 @@ import { useTrackedItems } from "@/hooks/use-tracked-items";
 import { dateInZone, dateOnly, parseDate } from "@/utils/item-dates";
 import {
   isEvent,
+  needsAttention,
   type TrackedItem,
   type Category,
   type UserItem,
@@ -91,9 +92,12 @@ export default function Home() {
       ),
     );
   const overdue = sorted.filter((item) => item.expiration_status === "OVERDUE");
-  const attention = sorted.filter((item) =>
-    ["OVERDUE", "DUE_TODAY", "EXPIRING_SOON"].includes(item.expiration_status),
-  ).length;
+  const attention = items.filter(needsAttention).length;
+  const showItems = (filter: "All" | "Needs attention") =>
+    router.navigate({
+      pathname: "/(tabs)/items",
+      params: { filter, category: "All", clearSearch: "1" },
+    });
   const open = (item: TrackedItem) =>
     router.push({ pathname: "/item/[id]", params: { id: item.id } });
   const hour = Number(
@@ -195,38 +199,74 @@ export default function Home() {
       {!loading && (!error || items.length > 0) ? (
         <>
           <View style={{ flexDirection: "row", gap: 12, marginBottom: 25 }}>
-            <View
-              style={{
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Total items"
+              accessibilityValue={{ text: String(items.length) }}
+              accessibilityHint="Opens all tracked items"
+              onPress={() => showItems("All")}
+              style={({ pressed }) => ({
                 flex: 1,
                 padding: 18,
                 backgroundColor: c.accentTint,
                 borderRadius: 18,
-              }}
+                opacity: pressed ? 0.75 : 1,
+              })}
             >
-              <Text
-                style={{ color: c.accentDark, fontSize: 32, fontWeight: "700" }}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
               >
-                {items.length}
-              </Text>
+                <Text
+                  style={{
+                    color: c.accentDark,
+                    fontSize: 32,
+                    fontWeight: "700",
+                  }}
+                >
+                  {items.length}
+                </Text>
+                <ChevronRight size={17} color={c.accentDark} />
+              </View>
               <Text style={{ color: c.accentDark, fontSize: 12, marginTop: 5 }}>
                 Total items
               </Text>
-            </View>
-            <View
-              style={{
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Needs attention"
+              accessibilityValue={{ text: String(attention) }}
+              accessibilityHint="Opens overdue items and items due soon"
+              onPress={() => showItems("Needs attention")}
+              style={({ pressed }) => ({
                 flex: 1,
                 padding: 18,
                 backgroundColor: c.surface2,
                 borderRadius: 18,
-              }}
+                opacity: pressed ? 0.75 : 1,
+              })}
             >
-              <Text style={{ color: c.text, fontSize: 32, fontWeight: "700" }}>
-                {attention}
-              </Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text
+                  style={{ color: c.text, fontSize: 32, fontWeight: "700" }}
+                >
+                  {attention}
+                </Text>
+                <ChevronRight size={17} color={c.muted} />
+              </View>
               <Text style={{ color: c.muted, fontSize: 12, marginTop: 5 }}>
-                Need attention
+                Needs attention
               </Text>
-            </View>
+            </Pressable>
           </View>
           {overdue.length ? (
             <View style={{ marginBottom: 24 }}>

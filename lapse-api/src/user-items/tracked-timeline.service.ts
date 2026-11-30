@@ -49,7 +49,7 @@ export class TrackedTimelineService {
         })
         .select('m.*', 't.defaults', 'c.image_path as category_image_path')
         .orderBy('m.name');
-      return Promise.all(rows.map(withImages));
+      return Promise.all(rows.map((row) => withImages(row, this.db)));
     }
     return this.categories.findAll(kind);
   }
@@ -122,7 +122,9 @@ export class TrackedTimelineService {
       limit,
       hasMore: offset + limit < data.length,
       data: await Promise.all(
-        data.slice(offset, offset + limit).map(withImages),
+        data
+          .slice(offset, offset + limit)
+          .map((row) => withImages(row, this.db)),
       ),
     };
   }

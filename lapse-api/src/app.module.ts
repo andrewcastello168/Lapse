@@ -1,5 +1,6 @@
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { Module } from '@nestjs/common';
+import { IntegrationModule } from './integrations/integration.module.js';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -26,6 +27,11 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         appKey: configService.getOrThrow<string>('APP_KEY'),
         appSecret: configService.getOrThrow<string>('APP_SECRET'),
         serviceId: 'lapse-api',
+        http: {
+          ignore: [
+            /^\/(?:oauth|account\/connections|integrations\/v1)(?:\/|\?|$)/i,
+          ],
+        },
       }),
     }),
     DatabaseModule,
@@ -35,6 +41,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     UserItemsModule,
     TimelineModule,
     NotificationsModule,
+    IntegrationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

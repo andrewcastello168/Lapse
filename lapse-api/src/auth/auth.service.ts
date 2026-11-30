@@ -59,16 +59,7 @@ export class AuthService {
   }
   async login(body: LoginDto) {
     return this.db.transaction(async (trx) => {
-      const user = await trx<User>('master_users')
-        .whereRaw('lower(email)=?', [body.email.trim().toLowerCase()])
-        .forUpdate()
-        .first();
-      if (
-        !user ||
-        !user.is_active ||
-        !(await argon2.verify(user.password, body.password))
-      )
-        throw new UnauthorizedException('Invalid email or password');
+      const user = await this.verifyCredentials(body, trx);
       return {
         accessToken: await this.access(user),
         refreshToken: await this.createRefresh(
@@ -84,6 +75,19 @@ export class AuthService {
         },
       };
     });
+  }
+  async verifyCredentials(body: LoginDto, trx: Knex.Transaction) {
+    const user = await trx<User>('master_users')
+      .whereRaw('lower(email)=?', [body.email.trim().toLowerCase()])
+      .forUpdate()
+      .first();
+    if (
+      !user ||
+      !user.is_active ||
+      !(await argon2.verify(user.password, body.password))
+    )
+      throw new UnauthorizedException('Invalid email or password');
+    return user;
   }
   private access(user: User) {
     return this.jwtService.signAsync({ sub: user.id, ver: user.token_version });

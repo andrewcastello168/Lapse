@@ -1,6 +1,8 @@
+import { MotionPressable } from "@/components/pressable";
+import { pressScale } from "@/hooks/motion";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import { Screen } from "@/components/ui";
 import { Feedback } from "@/components/feedback";
@@ -67,7 +69,8 @@ export default function Categories() {
       >
         {!loading && !error
           ? rows.map((row) => (
-              <Pressable
+              <MotionPressable
+                pressedScale={pressScale.tile}
                 key={row.id}
                 accessibilityRole="button"
                 onPress={() =>
@@ -99,7 +102,7 @@ export default function Categories() {
                 >
                   {row.name}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             ))
           : null}
       </View>

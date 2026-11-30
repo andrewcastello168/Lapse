@@ -1,5 +1,6 @@
+import { MotionPressable } from "@/components/pressable";
 import { useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "./typography";
 import { BottomSheet } from "./bottom-sheet";
 import { Button, Input } from "./ui";
@@ -39,7 +40,7 @@ export function EventTimezonePicker({
       >
         Event timezone
       </Text>
-      <Pressable
+      <MotionPressable
         accessibilityRole="button"
         accessibilityLabel="Choose event timezone"
         onPress={() => setOpen(true)}
@@ -54,7 +55,7 @@ export function EventTimezonePicker({
         <Text style={{ color: c.text }}>
           {value.replaceAll("_", " ")} · {timezoneOffset(value)}
         </Text>
-      </Pressable>
+      </MotionPressable>
       <BottomSheet visible={open} onClose={() => setOpen(false)}>
         <Text
           style={{

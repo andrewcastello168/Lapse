@@ -1,5 +1,6 @@
+import { MotionPressable } from "@/components/pressable";
 import { createElement, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import { usePreferences } from "@/context/preferences";
 import { clockDate, formatTime, hourClock } from "@/utils/item-dates";
@@ -55,7 +56,7 @@ export function ClockInput({
           },
         })
       ) : (
-        <Pressable
+        <MotionPressable
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityValue={{
@@ -67,7 +68,7 @@ export function ClockInput({
           <Text style={{ color: c.text }}>
             {value ? formatTime(date) : "Choose time"}
           </Text>
-        </Pressable>
+        </MotionPressable>
       )}
       {show && Platform.OS !== "web" ? (
         <>

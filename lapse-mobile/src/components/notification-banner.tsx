@@ -1,4 +1,6 @@
-import { Pressable, ScrollView, View } from "react-native";
+import { MotionPressable } from "@/components/pressable";
+import { pressScale } from "@/hooks/motion";
+import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Bell, X } from "lucide-react-native";
 import { useThemeColors } from "@/context/preferences";
@@ -58,7 +60,7 @@ export function NotificationBanner({
           <Bell size={20} color={c.accentDark} />
         </View>
         <ScrollView style={{ flex: 1, maxHeight: 160 }}>
-          <Pressable
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLiveRegion="polite"
             accessibilityHint="Opens the reminder"
@@ -80,9 +82,10 @@ export function NotificationBanner({
                 {entry.body}
               </Text>
             ) : null}
-          </Pressable>
+          </MotionPressable>
         </ScrollView>
-        <Pressable
+        <MotionPressable
+          pressedScale={pressScale.icon}
           accessibilityRole="button"
           accessibilityLabel="Dismiss notification"
           onPress={onDismiss}
@@ -94,7 +97,7 @@ export function NotificationBanner({
           }}
         >
           <X size={20} color={c.muted} />
-        </Pressable>
+        </MotionPressable>
       </View>
     </View>
   );

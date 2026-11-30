@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { isEvent, type UserItem } from "@/types/models";
 import { router } from "expo-router";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import { Bell, ChevronRight } from "lucide-react-native";
 import { Screen } from "@/components/ui";
@@ -30,7 +31,7 @@ export default function NotificationsScreen() {
         router.canGoBack() ? router.back() : router.replace("/(tabs)")
       }
     >
-      <Pressable
+      <MotionPressable
         accessibilityRole="button"
         onPress={() => router.push("/settings?section=notifications")}
         style={{
@@ -50,7 +51,7 @@ export default function NotificationsScreen() {
           Manage reminders and permissions
         </Text>
         <ChevronRight size={17} color={c.accentDark} />
-      </Pressable>
+      </MotionPressable>
       <Feedback loading={loading} error={error} retry={reload} />
       {!loading && !error && attention.length ? (
         <>
@@ -65,7 +66,7 @@ export default function NotificationsScreen() {
             Needs your attention
           </Text>
           {attention.map((item) => (
-            <Pressable
+            <MotionPressable
               key={item.id}
               accessibilityRole="button"
               onPress={() =>
@@ -111,7 +112,7 @@ export default function NotificationsScreen() {
                   · {formatDate(item.effective_expiry_date)}
                 </Text>
               </View>
-            </Pressable>
+            </MotionPressable>
           ))}
         </>
       ) : null}
@@ -129,7 +130,7 @@ export default function NotificationsScreen() {
             Recent reminders
           </Text>
           {local.unread ? (
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               onPress={() => void local.markAllRead()}
               style={{
@@ -140,13 +141,13 @@ export default function NotificationsScreen() {
               }}
             >
               <Text style={{ color: c.accentDark }}>Mark all read</Text>
-            </Pressable>
+            </MotionPressable>
           ) : null}
           {local.inbox.map((entry) => {
             const item = itemsById.get(entry.itemId);
             const timestamp = formatDateTime(entry.date);
             return (
-              <Pressable
+              <MotionPressable
                 key={entry.id}
                 accessibilityRole="button"
                 accessibilityLabel={[
@@ -224,7 +225,7 @@ export default function NotificationsScreen() {
                     }}
                   />
                 ) : null}
-              </Pressable>
+              </MotionPressable>
             );
           })}
         </>

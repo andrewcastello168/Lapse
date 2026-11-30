@@ -1,12 +1,14 @@
 import { Tabs, useRouter, usePathname } from "expo-router";
+import { PlatformPressable } from "expo-router/react-navigation";
 import {
   Alert,
+  Animated,
   BackHandler,
   Platform,
   View,
   useWindowDimensions,
 } from "react-native";
-import { useEffect } from "react";
+import { useEffect, type ComponentProps } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   CalendarDays,
@@ -16,6 +18,34 @@ import {
   Settings,
 } from "lucide-react-native";
 import { useThemeColors } from "@/context/preferences";
+import { pressScale, usePressMotion } from "@/hooks/motion";
+
+const AnimatedTabPressable = Animated.createAnimatedComponent(PlatformPressable);
+
+function TabButton({
+  style,
+  onPressIn,
+  onPressOut,
+  pressedScale = pressScale.row,
+  ...props
+}: ComponentProps<typeof PlatformPressable> & { pressedScale?: number }) {
+  const motion = usePressMotion(pressedScale, !!props.disabled);
+  return (
+    <AnimatedTabPressable
+      {...props}
+      style={[style, motion.style]}
+      onPressIn={(event) => {
+        motion.pressIn();
+        onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        motion.pressOut();
+        onPressOut?.(event);
+      }}
+    />
+  );
+}
+
 export default function TabsLayout() {
   const c = useThemeColors();
   const inset = useSafeAreaInsets();
@@ -58,6 +88,7 @@ export default function TabsLayout() {
         },
         tabBarLabelStyle: { fontSize: 10, fontFamily: "JakartaSemibold" },
         tabBarItemStyle: { minHeight: 48 },
+        tabBarButton: (props) => <TabButton {...props} />,
       }}
     >
       <Tabs.Screen
@@ -85,6 +116,9 @@ export default function TabsLayout() {
         options={{
           title: "",
           tabBarAccessibilityLabel: "Add item",
+          tabBarButton: (props) => (
+            <TabButton {...props} pressedScale={pressScale.floating} />
+          ),
           tabBarIcon: () => (
             <View
               style={{

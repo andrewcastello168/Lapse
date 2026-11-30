@@ -1,4 +1,5 @@
-import { Pressable, View } from "react-native";
+import { MotionPressable } from "@/components/pressable";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import { StorageImage } from "@/components/storage-image";
 import { useThemeColors } from "@/context/preferences";
@@ -46,7 +47,7 @@ export function ItemRow({
   const c = useThemeColors();
   if (isEvent(item)) return <EventRow item={item} onPress={onPress} />;
   return (
-    <Pressable
+    <MotionPressable
       accessibilityRole="button"
       accessibilityLabel={`${item.item_name}, ${item.expiration_status.replaceAll("_", " ").toLowerCase()}`}
       onPress={onPress}
@@ -93,6 +94,6 @@ export function ItemRow({
           </Text>
         ) : null}
       </View>
-    </Pressable>
+    </MotionPressable>
   );
 }

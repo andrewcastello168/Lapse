@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { api } from "@/services/api";
 import { useState } from "react";
-import { Linking, Pressable } from "react-native";
+import { Linking } from "react-native";
 import { router } from "expo-router";
 import { Text } from "@/components/typography";
 import { Button, Input, Screen } from "@/components/ui";
@@ -74,7 +75,7 @@ export default function Help() {
       {articles
         .filter((a) => a.join(" ").toLowerCase().includes(search.toLowerCase()))
         .map(([title, body]) => (
-          <Pressable
+          <MotionPressable
             key={title}
             style={{
               paddingVertical: 18,
@@ -88,7 +89,7 @@ export default function Help() {
             <Text style={{ color: c.muted, lineHeight: 24, marginTop: 8 }}>
               {body}
             </Text>
-          </Pressable>
+          </MotionPressable>
         ))}
       <Button
         title="Replay welcome slides"

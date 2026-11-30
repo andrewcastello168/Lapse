@@ -1,5 +1,6 @@
+import { MotionPressable } from "@/components/pressable";
 import { router } from "expo-router";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import { StorageImage } from "@/components/storage-image";
 import { usePreferences } from "@/context/preferences";
@@ -33,7 +34,7 @@ export function OccurrenceRow({
     .filter(Boolean)
     .join(" · ");
   return (
-    <Pressable
+    <MotionPressable
       accessibilityRole="button"
       onPress={() =>
         router.push({
@@ -62,6 +63,6 @@ export function OccurrenceRow({
         </Text>
         <Text style={{ color: c.muted, fontSize: 12 }}>{when}</Text>
       </View>
-    </Pressable>
+    </MotionPressable>
   );
 }

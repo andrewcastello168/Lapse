@@ -1,3 +1,4 @@
+import { MotionPressable } from "@/components/pressable";
 import { tourKey, tourExplanation } from "@/utils/guidance";
 import {
   createContext,
@@ -9,7 +10,6 @@ import {
 } from "react";
 import {
   Modal,
-  Pressable,
   ScrollView,
   View,
   useWindowDimensions,
@@ -172,13 +172,13 @@ export function Guidance({ children }: { children: ReactNode }) {
   }, [step, height, entries, targets, scroll]);
 
   const button = (label: string, action: () => void) => (
-    <Pressable
+    <MotionPressable
       accessibilityRole="button"
       onPress={action}
       style={{ padding: 12, minHeight: 44 }}
     >
       <Text style={{ color: c.accentDark }}>{label}</Text>
-    </Pressable>
+    </MotionPressable>
   );
   return (
     <ScrollRegistry.Provider value={scroll}>

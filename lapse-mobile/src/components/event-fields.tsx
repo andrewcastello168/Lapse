@@ -1,5 +1,6 @@
+import { MotionPressable } from "@/components/pressable";
 import { useRef, useState, type ReactNode } from "react";
-import { Pressable, Switch, View } from "react-native";
+import { Switch, View } from "react-native";
 import { ClockInput } from "./clock-input";
 import { Text } from "./typography";
 import { Input, Button } from "./ui";
@@ -213,7 +214,7 @@ export function EventFields({
                     value.recurrenceMonths === m &&
                     value.recurrenceDays === d);
               return (
-                <Pressable
+                <MotionPressable
                   key={label}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: selected }}
@@ -238,7 +239,7 @@ export function EventFields({
                   <Text style={{ color: selected ? c.accentDark : c.text }}>
                     {label}
                   </Text>
-                </Pressable>
+                </MotionPressable>
               );
             })}
             <Button

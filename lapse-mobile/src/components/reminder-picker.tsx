@@ -1,5 +1,6 @@
+import { MotionPressable } from "@/components/pressable";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { ChevronRight } from "lucide-react-native";
 import { useThemeColors } from "@/context/preferences";
 import { clockDate, formatTime } from "@/utils/item-dates";
@@ -108,7 +109,7 @@ export function ReminderPicker({
   };
   return (
     <>
-      <Pressable
+      <MotionPressable
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityValue={{ text: summary }}
@@ -140,7 +141,7 @@ export function ReminderPicker({
           </Text>
         </View>
         <ChevronRight color={c.muted} size={18} />
-      </Pressable>
+      </MotionPressable>
       <BottomSheet
         visible={open}
         onClose={() => setOpen(false)}

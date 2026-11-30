@@ -1,4 +1,5 @@
-import { Pressable, View } from "react-native";
+import { MotionPressable } from "@/components/pressable";
+import { View } from "react-native";
 import { Text } from "./typography";
 import { StorageImage } from "./storage-image";
 import { usePreferences } from "@/context/preferences";
@@ -28,7 +29,7 @@ export function EventRow({
       : formatDateTime(o.startsAt, timezone)
     : "No future occurrence";
   return (
-    <Pressable
+    <MotionPressable
       accessibilityRole="button"
       accessibilityLabel={`${item.item_name}, ${label}, ${when}`}
       onPress={onPress}
@@ -68,6 +69,6 @@ export function EventRow({
       >
         {label}
       </Text>
-    </Pressable>
+    </MotionPressable>
   );
 }

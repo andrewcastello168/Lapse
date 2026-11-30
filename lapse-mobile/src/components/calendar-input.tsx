@@ -1,5 +1,6 @@
+import { MotionPressable } from "@/components/pressable";
 import { useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { Text, TextInput } from "@/components/typography";
 import { CalendarDays } from "lucide-react-native";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
@@ -45,7 +46,7 @@ export function CalendarInput({
           }}
         />
       ) : (
-        <Pressable
+        <MotionPressable
           accessibilityRole="button"
           accessibilityLabel={label}
           onPress={() => setShow(true)}
@@ -64,7 +65,7 @@ export function CalendarInput({
           <Text style={{ color: c.text }}>
             {formatDate(value) || "Choose date"}
           </Text>
-        </Pressable>
+        </MotionPressable>
       )}
       {show && Platform.OS !== "web" ? (
         <DateTimePicker

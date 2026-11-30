@@ -1,4 +1,6 @@
-import { Pressable, View } from "react-native";
+import { MotionPressable } from "@/components/pressable";
+import { useSelectionOpacity } from "@/hooks/motion";
+import { Animated, View } from "react-native";
 import { Check } from "lucide-react-native";
 import { Text } from "./typography";
 import { useThemeColors } from "@/context/preferences";
@@ -19,8 +21,9 @@ export function SelectionRow({
   onPress: () => void;
 }) {
   const c = useThemeColors();
+  const checkOpacity = useSelectionOpacity(selected);
   return (
-    <Pressable
+    <MotionPressable
       accessibilityRole={multiple ? "checkbox" : "radio"}
       accessibilityState={{ checked: selected, disabled }}
       disabled={disabled}
@@ -50,7 +53,9 @@ export function SelectionRow({
           justifyContent: "center",
         }}
       >
-        {selected ? <Check size={15} color={c.accentDark} /> : null}
+        <Animated.View pointerEvents="none" style={{ opacity: checkOpacity }}>
+          <Check size={15} color={c.accentDark} />
+        </Animated.View>
       </View>
       <View style={{ flex: 1 }}>
         <Text style={{ color: c.text, fontSize: 14, fontWeight: "500" }}>
@@ -69,6 +74,6 @@ export function SelectionRow({
           </Text>
         ) : null}
       </View>
-    </Pressable>
+    </MotionPressable>
   );
 }

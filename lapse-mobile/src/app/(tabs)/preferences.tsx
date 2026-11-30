@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { useState } from "react";
 import { router } from "expo-router";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import {
   Bell,
@@ -29,7 +30,7 @@ export default function SettingsHome() {
   ];
   return (
     <Screen title="Settings">
-      <Pressable
+      <MotionPressable
         accessibilityRole="button"
         onPress={() => router.push("/settings?section=profile")}
         style={{
@@ -61,7 +62,7 @@ export default function SettingsHome() {
           <Text style={{ color: c.muted, fontSize: 12 }}>{user?.email}</Text>
         </View>
         <ChevronRight size={18} color={c.accentDark} />
-      </Pressable>
+      </MotionPressable>
       <View
         style={{
           borderWidth: 1,
@@ -71,7 +72,7 @@ export default function SettingsHome() {
         }}
       >
         {rows.map(({ label, Icon, section, value }, index) => (
-          <Pressable
+          <MotionPressable
             key={section}
             accessibilityRole="button"
             onPress={() =>
@@ -102,10 +103,10 @@ export default function SettingsHome() {
               </Text>
             ) : null}
             <ChevronRight color={c.muted} size={16} />
-          </Pressable>
+          </MotionPressable>
         ))}
       </View>
-      <Pressable
+      <MotionPressable
         accessibilityRole="button"
         onPress={() => setConfirm(true)}
         style={{
@@ -118,7 +119,7 @@ export default function SettingsHome() {
         <Text style={{ color: c.danger, fontSize: 14, fontWeight: "600" }}>
           Sign out
         </Text>
-      </Pressable>
+      </MotionPressable>
       <ConfirmSheet
         visible={confirm}
         title="Sign out?"

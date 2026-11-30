@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import { Screen } from "@/components/ui";
 import { Feedback } from "@/components/feedback";
@@ -109,7 +110,7 @@ export default function Timeline() {
         }}
       >
         {options.map(([value, label]) => (
-          <Pressable
+          <MotionPressable
             key={value}
             accessibilityRole="tab"
             accessibilityState={{ selected: window === value }}
@@ -131,7 +132,7 @@ export default function Timeline() {
             >
               {label}
             </Text>
-          </Pressable>
+          </MotionPressable>
         ))}
       </View>
       <Feedback

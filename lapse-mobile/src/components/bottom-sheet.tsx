@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useThemeColors } from "@/context/preferences";
+import { isMotionReduced } from "@/hooks/motion";
 
 // A Modal has its own native window; the screen's keyboard avoidance cannot
 // protect it. Keep the whole sheet scrollable even with large text/landscape.
@@ -28,7 +29,7 @@ export function BottomSheet({
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
+      animationType={isMotionReduced() ? "none" : "slide"}
       onRequestClose={onClose}
       statusBarTranslucent
       navigationBarTranslucent

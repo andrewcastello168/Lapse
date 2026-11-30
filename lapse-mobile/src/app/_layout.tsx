@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "@/context/auth";
 import { PreferencesProvider, usePreferences } from "@/context/preferences";
 import { NotificationsProvider } from "@/context/notifications";
+import { useSystemReducedMotion } from "@/hooks/motion";
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -44,6 +45,7 @@ export default function RootLayout() {
 function AppNavigator() {
   const { colors, dark, ready } = usePreferences();
   const { initializing } = useAuth();
+  const reducedMotion = useSystemReducedMotion();
   // Don't render protected screens or fetch data until session hydration completes.
   return (
     <>
@@ -67,6 +69,7 @@ function AppNavigator() {
         <Stack
           screenOptions={{
             headerShown: false,
+            animation: reducedMotion ? "none" : undefined,
             contentStyle: { backgroundColor: colors.bg },
           }}
         >

@@ -1,7 +1,9 @@
+import { MotionPressable } from "@/components/pressable";
+import { pressScale } from "@/hooks/motion";
 import { GuideTarget } from "@/components/guidance";
 import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { Image, ScrollView, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Bell, ChevronRight } from "lucide-react-native";
 import { Screen, SectionTitle } from "@/components/ui";
@@ -128,14 +130,15 @@ export default function Home() {
           </Text>
         </View>
         <GuideTarget name="Notifications">
-          <Pressable
+          <MotionPressable
+            pressedScale={pressScale.icon}
             accessibilityRole="button"
             accessibilityLabel="Notifications"
             onPress={() => router.push("/notifications")}
             style={{ padding: 10 }}
           >
             <Bell color={c.text} size={22} />
-          </Pressable>
+          </MotionPressable>
         </GuideTarget>
       </View>
       <Text
@@ -168,7 +171,7 @@ export default function Home() {
           }}
         >
           {windows.map(([value, label]) => (
-            <Pressable
+            <MotionPressable
               key={value}
               accessibilityRole="tab"
               accessibilityState={{ selected: window === value }}
@@ -191,7 +194,7 @@ export default function Home() {
               >
                 {label}
               </Text>
-            </Pressable>
+            </MotionPressable>
           ))}
         </View>
       </GuideTarget>
@@ -199,7 +202,7 @@ export default function Home() {
       {!loading && (!error || items.length > 0) ? (
         <>
           <View style={{ flexDirection: "row", gap: 12, marginBottom: 25 }}>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="Total items"
               accessibilityValue={{ text: String(items.length) }}
@@ -234,8 +237,8 @@ export default function Home() {
               <Text style={{ color: c.accentDark, fontSize: 12, marginTop: 5 }}>
                 Total items
               </Text>
-            </Pressable>
-            <Pressable
+            </MotionPressable>
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="Needs attention"
               accessibilityValue={{ text: String(attention) }}
@@ -266,7 +269,7 @@ export default function Home() {
               <Text style={{ color: c.muted, fontSize: 12, marginTop: 5 }}>
                 Needs attention
               </Text>
-            </Pressable>
+            </MotionPressable>
           </View>
           {overdue.length ? (
             <View style={{ marginBottom: 24 }}>
@@ -320,7 +323,8 @@ export default function Home() {
               contentContainerStyle={{ gap: 12, paddingVertical: 4 }}
             >
               {categories.map((category) => (
-                <Pressable
+                <MotionPressable
+                  pressedScale={pressScale.tile}
                   key={category.id}
                   accessibilityRole="button"
                   onPress={() =>
@@ -345,11 +349,11 @@ export default function Home() {
                   >
                     {category.name}
                   </Text>
-                </Pressable>
+                </MotionPressable>
               ))}
             </ScrollView>
           </View>
-          <Pressable
+          <MotionPressable
             accessibilityRole="button"
             onPress={() => router.push("/add-flow")}
             style={{
@@ -366,7 +370,7 @@ export default function Home() {
               Track another important date
             </Text>
             <ChevronRight size={18} color={c.accentDark} />
-          </Pressable>
+          </MotionPressable>
         </>
       ) : null}
     </Screen>

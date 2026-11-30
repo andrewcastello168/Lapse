@@ -1,3 +1,5 @@
+import { MotionPressable } from "@/components/pressable";
+import { pressScale } from "@/hooks/motion";
 import { useSegments, router } from "expo-router";
 import { Guidance, GuideTarget, GuidedScroll } from "./guidance";
 import { useThemeColors } from "@/context/preferences";
@@ -6,7 +8,6 @@ import { ChevronLeft, Eye, EyeOff, CircleHelp } from "lucide-react-native";
 import {
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   StyleSheet,
   type TextInputProps,
   View,
@@ -32,7 +33,10 @@ export function Button({
   const s = createStyles(colors);
   return (
     <GuideTarget name={title}>
-      <Pressable
+      <MotionPressable
+        pressedScale={
+          variant === "secondary" ? pressScale.secondary : pressScale.primary
+        }
         accessibilityRole="button"
         accessibilityState={{ disabled }}
         disabled={disabled}
@@ -54,7 +58,7 @@ export function Button({
         >
           {title}
         </Text>
-      </Pressable>
+      </MotionPressable>
     </GuideTarget>
   );
 }
@@ -72,7 +76,8 @@ export function Input({
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text style={s.label}>{label}</Text>
             {/expir|recurr|renew|timezone|remind|status|filter/i.test(label) ? (
-              <Pressable
+              <MotionPressable
+                pressedScale={pressScale.icon}
                 accessibilityRole="button"
                 accessibilityLabel={`Help with ${label}`}
                 onPress={() =>
@@ -81,7 +86,7 @@ export function Input({
                 style={{ padding: 8 }}
               >
                 <CircleHelp size={16} color={colors.muted} />
-              </Pressable>
+              </MotionPressable>
             ) : null}
           </View>
         )}
@@ -98,7 +103,8 @@ export function Input({
             ]}
           />
           {props.secureTextEntry ? (
-            <Pressable
+            <MotionPressable
+              pressedScale={pressScale.icon}
               accessibilityRole="button"
               accessibilityLabel={`${visible ? "Hide" : "Show"} ${label ?? "password"}`}
               onPress={() => setVisible(!visible)}
@@ -109,7 +115,7 @@ export function Input({
               ) : (
                 <Eye size={20} color={colors.muted} />
               )}
-            </Pressable>
+            </MotionPressable>
           ) : null}
         </View>
       </View>
@@ -142,9 +148,9 @@ export function SectionTitle({
     <View style={s.row}>
       <Text style={s.title}>{title}</Text>
       {action && (
-        <Pressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
+        <MotionPressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
           <Text style={s.action}>{action}</Text>
-        </Pressable>
+        </MotionPressable>
       )}
     </View>
   );
@@ -187,14 +193,15 @@ export function Screen({
         {title ? (
           <View style={s.header}>
             {onBack ? (
-              <Pressable
+              <MotionPressable
+                pressedScale={pressScale.icon}
                 accessibilityRole="button"
                 accessibilityLabel="Back"
                 onPress={onBack}
                 style={s.headerAction}
               >
                 <ChevronLeft size={22} color={colors.text} />
-              </Pressable>
+              </MotionPressable>
             ) : null}
             <View style={{ flex: 1, minWidth: 0 }}>
               <GuideTarget name={title}>

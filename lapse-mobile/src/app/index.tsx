@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { Image, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CalendarCheck } from "lucide-react-native";
 import { Text } from "@/components/typography";
@@ -38,13 +39,13 @@ export default function Welcome() {
         }}
         onLayout={(event) => setWidth(event.nativeEvent.layout.width - 48)}
       >
-        <Pressable
+        <MotionPressable
           accessibilityRole="button"
           onPress={() => finish()}
           style={{ alignSelf: "flex-end", padding: 12 }}
         >
           <Text style={{ color: c.accentDark }}>Skip</Text>
-        </Pressable>
+        </MotionPressable>
         <ScrollView
           ref={scroll}
           horizontal
@@ -146,7 +147,7 @@ export default function Welcome() {
           }}
         >
           {[0, 1].map((n) => (
-            <Pressable
+            <MotionPressable
               key={n}
               accessibilityRole="button"
               accessibilityLabel={`Introduction ${n + 1}`}
@@ -162,7 +163,7 @@ export default function Welcome() {
                   backgroundColor: page === n ? c.accent : c.border,
                 }}
               />
-            </Pressable>
+            </MotionPressable>
           ))}
         </View>
         {page > 0 ? (

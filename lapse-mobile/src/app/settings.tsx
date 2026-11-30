@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { Platform, Pressable, Switch, View } from "react-native";
+import { Platform, Switch, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Check, ChevronRight, UserRound } from "lucide-react-native";
 import Constants from "expo-constants";
@@ -99,7 +100,7 @@ export default function Settings() {
     onPress: () => void,
     selected = false,
   ) => (
-    <Pressable
+    <MotionPressable
       key={label}
       accessibilityRole="button"
       onPress={onPress}
@@ -132,7 +133,7 @@ export default function Settings() {
       ) : (
         <ChevronRight size={16} color={c.muted} />
       )}
-    </Pressable>
+    </MotionPressable>
   );
   return (
     <Screen title={titles[section] ?? "Settings"} onBack={back}>

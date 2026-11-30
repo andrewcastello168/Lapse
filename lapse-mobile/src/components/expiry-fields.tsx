@@ -1,8 +1,8 @@
+import { MotionPressable } from "@/components/pressable";
 import { GuideTarget } from "./guidance";
 import { useEffect, useState } from "react";
 import {
   Platform,
-  Pressable,
   View,
   ActivityIndicator,
   useWindowDimensions,
@@ -118,7 +118,7 @@ export function ExpiryFields({
           }}
         >
           {(["ONCE", "RECURRING", "NEVER"] as const).map((type) => (
-            <Pressable
+            <MotionPressable
               key={type}
               accessibilityRole="radio"
               accessibilityState={{ checked: value.expiryType === type }}
@@ -146,7 +146,7 @@ export function ExpiryFields({
                     ? "None"
                     : "Recurring"}
               </Text>
-            </Pressable>
+            </MotionPressable>
           ))}
         </View>
         {value.expiryType !== "NEVER" ? (
@@ -175,7 +175,7 @@ export function ExpiryFields({
                 }}
               />
             ) : (
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 accessibilityLabel="Choose date"
                 onPress={() => setPicker(true)}
@@ -194,7 +194,7 @@ export function ExpiryFields({
                 <Text style={{ color: c.text }}>
                   {formatDate(value.expiryDate) || "Choose date"}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             )}
             {picker && Platform.OS !== "web" ? (
               <DateTimePicker
@@ -215,7 +215,7 @@ export function ExpiryFields({
         {value.expiryType === "RECURRING" ? (
           <>
             <Text style={label}>Repeat every</Text>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="Set recurrence"
               onPress={() => {
@@ -238,10 +238,10 @@ export function ExpiryFields({
                   "Choose years, months and days"}
               </Text>
               <ChevronDown size={18} color={c.muted} />
-            </Pressable>
+            </MotionPressable>
             <Text style={label}>Renewal method</Text>
             {(["AUTOMATIC", "MANUAL"] as const).map((mode) => (
-              <Pressable
+              <MotionPressable
                 key={mode}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: value.renewalMode === mode }}
@@ -287,7 +287,7 @@ export function ExpiryFields({
                     }}
                   />
                 )}
-              </Pressable>
+              </MotionPressable>
             ))}
           </>
         ) : null}
@@ -323,14 +323,14 @@ export function ExpiryFields({
             <Text style={{ color: c.text, fontSize: 22, fontWeight: "700" }}>
               Repeat every
             </Text>
-            <Pressable
+            <MotionPressable
               accessibilityRole="button"
               accessibilityLabel="Close recurrence"
               hitSlop={14}
               onPress={() => setRepeat(false)}
             >
               <X color={c.muted} size={22} />
-            </Pressable>
+            </MotionPressable>
           </View>
           <View
             style={{
@@ -347,7 +347,7 @@ export function ExpiryFields({
                 <Text style={{ color: c.muted, fontSize: 13 }}>
                   {unit[0].toUpperCase() + unit.slice(1)}
                 </Text>
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   accessibilityLabel={`Increase ${unit}`}
                   disabled={interval[unit] >= 999}
@@ -360,7 +360,7 @@ export function ExpiryFields({
                   style={{ padding: 12 }}
                 >
                   <Plus size={18} color={c.accentDark} />
-                </Pressable>
+                </MotionPressable>
                 <TextInput
                   accessibilityLabel={unit}
                   keyboardType="number-pad"
@@ -384,7 +384,7 @@ export function ExpiryFields({
                     color: c.text,
                   }}
                 />
-                <Pressable
+                <MotionPressable
                   accessibilityRole="button"
                   accessibilityLabel={`Decrease ${unit}`}
                   disabled={!interval[unit]}
@@ -397,7 +397,7 @@ export function ExpiryFields({
                   style={{ padding: 12 }}
                 >
                   <Minus color={c.muted} size={18} />
-                </Pressable>
+                </MotionPressable>
               </View>
             ))}
           </View>

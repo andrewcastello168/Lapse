@@ -1,3 +1,4 @@
+import { MotionPressable } from "@/components/pressable";
 import {
   ItemContentFields,
   type ItemContent,
@@ -12,7 +13,7 @@ import {
 import { ItemReminders } from "@/components/item-reminders";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, Pressable, ScrollView, View } from "react-native";
+import { BackHandler, ScrollView, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Trash2 } from "lucide-react-native";
 import { Button, Input, Screen } from "@/components/ui";
@@ -272,7 +273,7 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
       onBack={back}
       trailing={
         item ? (
-          <Pressable
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLabel="Delete item"
             onPress={() => {
@@ -282,7 +283,7 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
             style={{ padding: 12 }}
           >
             <Trash2 size={20} color={c.danger} />
-          </Pressable>
+          </MotionPressable>
         ) : undefined
       }
       footer={
@@ -409,7 +410,7 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
                     contentContainerStyle={{ gap: 8, paddingBottom: 14 }}
                   >
                     {categories.map((row) => (
-                      <Pressable
+                      <MotionPressable
                         key={row.id}
                         accessibilityRole="radio"
                         accessibilityState={{
@@ -434,7 +435,7 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
                         <Text style={{ color: c.text, fontSize: 12 }}>
                           {row.name}
                         </Text>
-                      </Pressable>
+                      </MotionPressable>
                     ))}
                   </ScrollView>
                 </>

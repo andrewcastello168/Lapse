@@ -1,6 +1,7 @@
+import { MotionPressable } from "@/components/pressable";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState, useEffect } from "react";
-import { FlatList, Pressable, ScrollView, View } from "react-native";
+import { FlatList, ScrollView, View } from "react-native";
 import { Text, TextInput } from "@/components/typography";
 import { Search } from "lucide-react-native";
 import { Screen } from "@/components/ui";
@@ -154,7 +155,7 @@ export default function Items() {
               contentContainerStyle={{ gap: 7, paddingBottom: 14 }}
             >
               {filters.map((option) => (
-                <Pressable
+                <MotionPressable
                   key={option}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: filter === option }}
@@ -176,7 +177,7 @@ export default function Items() {
                   >
                     {option}
                   </Text>
-                </Pressable>
+                </MotionPressable>
               ))}
             </ScrollView>
             <ScrollView
@@ -186,7 +187,7 @@ export default function Items() {
             >
               {[{ id: "All", name: "All categories" }, ...categories].map(
                 (entry) => (
-                  <Pressable
+                  <MotionPressable
                     key={entry.id}
                     accessibilityRole="button"
                     onPress={() => setCategory(String(entry.id))}
@@ -207,7 +208,7 @@ export default function Items() {
                     >
                       {entry.name}
                     </Text>
-                  </Pressable>
+                  </MotionPressable>
                 ),
               )}
             </ScrollView>

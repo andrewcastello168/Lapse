@@ -1,4 +1,6 @@
-import { Pressable, View } from "react-native";
+import { MotionPressable } from "@/components/pressable";
+import { useFeedbackOpacity } from "@/hooks/motion";
+import { View } from "react-native";
 import { Text } from "@/components/typography";
 import { CalendarCheck, RefreshCw } from "lucide-react-native";
 import { useThemeColors } from "@/context/preferences";
@@ -18,6 +20,7 @@ export function Feedback({
   retry?: () => void;
 }) {
   const c = useThemeColors();
+  const feedbackOpacity = useFeedbackOpacity(!!error && !loading);
   if (loading)
     return (
       <View
@@ -43,7 +46,8 @@ export function Feedback({
     );
   if (error)
     return (
-      <Pressable
+      <MotionPressable
+        feedbackOpacity={feedbackOpacity}
         accessibilityRole="button"
         onPress={retry}
         style={{
@@ -65,7 +69,7 @@ export function Feedback({
         <Text style={{ color: c.accentDark, fontWeight: "600" }}>
           Tap to retry
         </Text>
-      </Pressable>
+      </MotionPressable>
     );
   if (empty)
     return (

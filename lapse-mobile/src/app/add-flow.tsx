@@ -1,3 +1,5 @@
+import { MotionPressable } from "@/components/pressable";
+import { pressScale, useFeedbackOpacity } from "@/hooks/motion";
 import { EventFields, blankEvent, eventInput } from "@/components/event-fields";
 import { ReminderPicker } from "@/components/reminder-picker";
 import {
@@ -8,7 +10,7 @@ import {
 import { usePreferences } from "@/context/preferences";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { BackHandler, Pressable, View } from "react-native";
+import { Animated, BackHandler, View } from "react-native";
 import { Text, TextInput } from "@/components/typography";
 import { Check, ChevronRight, Plus, Search } from "lucide-react-native";
 import { Button, Input, Screen } from "@/components/ui";
@@ -53,6 +55,7 @@ export default function AddFlow() {
   const [draft, setDraft] = useState(blank);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const successOpacity = useFeedbackOpacity(step === 4);
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -221,7 +224,7 @@ export default function AddFlow() {
           }}
         >
           {(["EXPIRATION", "EVENT"] as const).map((type) => (
-            <Pressable
+            <MotionPressable
               key={type}
               accessibilityRole="radio"
               accessibilityState={{ checked: kind === type }}
@@ -251,7 +254,7 @@ export default function AddFlow() {
               >
                 {type === "EVENT" ? "Event" : "Expiration & due date"}
               </Text>
-            </Pressable>
+            </MotionPressable>
           ))}
         </View>
       ) : null}
@@ -269,7 +272,8 @@ export default function AddFlow() {
           </Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
             {categories.map((row) => (
-              <Pressable
+              <MotionPressable
+                pressedScale={pressScale.tile}
                 key={row.id}
                 accessibilityRole="button"
                 onPress={() => {
@@ -305,7 +309,7 @@ export default function AddFlow() {
                 >
                   {row.name}
                 </Text>
-              </Pressable>
+              </MotionPressable>
             ))}
           </View>
           <Feedback
@@ -345,7 +349,7 @@ export default function AddFlow() {
                   row.name.toLowerCase().includes(search.trim().toLowerCase()),
                 )
                 .map((row) => (
-                  <Pressable
+                  <MotionPressable
                     key={row.id}
                     accessibilityRole="button"
                     onPress={() => {
@@ -407,7 +411,7 @@ export default function AddFlow() {
                       {row.name}
                     </Text>
                     <ChevronRight size={18} color={c.muted} />
-                  </Pressable>
+                  </MotionPressable>
                 ))}
               <Feedback
                 empty={
@@ -418,7 +422,7 @@ export default function AddFlow() {
                 title="Create something personal"
                 message="Add a custom item in this category."
               />
-              <Pressable
+              <MotionPressable
                 accessibilityRole="button"
                 onPress={() => {
                   setCustom(true);
@@ -444,7 +448,7 @@ export default function AddFlow() {
                 <Text style={{ color: c.accentDark, fontWeight: "600" }}>
                   Create custom item
                 </Text>
-              </Pressable>
+              </MotionPressable>
             </>
           ) : (
             <View style={{ marginTop: 24 }}>
@@ -585,15 +589,16 @@ export default function AddFlow() {
             paddingVertical: 65,
           }}
         >
-          <View
+          <Animated.View
             style={{
               padding: 24,
               borderRadius: 48,
               backgroundColor: c.accentTint,
+              opacity: successOpacity,
             }}
           >
             <Check color={c.accentDark} size={52} />
-          </View>
+          </Animated.View>
           <Text
             style={{
               color: c.text,

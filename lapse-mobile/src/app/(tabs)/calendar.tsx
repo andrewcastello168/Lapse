@@ -1,9 +1,10 @@
+import { MotionPressable } from "@/components/pressable";
+import { pressScale } from "@/hooks/motion";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
   PanResponder,
   Platform,
-  Pressable,
   View,
   useWindowDimensions,
   type ViewStyle,
@@ -137,7 +138,7 @@ export default function Calendar() {
             marginBottom: 12,
           }}
         >
-          <Pressable
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLabel="Choose month and year"
             onPress={() => setShowPicker(true)}
@@ -149,23 +150,25 @@ export default function Calendar() {
                 year: "numeric",
               })}
             </Text>
-          </Pressable>
-          <Pressable
+          </MotionPressable>
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLabel="Previous month"
+            pressedScale={pressScale.icon}
             onPress={() => move(-1)}
             style={{ padding: 12 }}
           >
             <ChevronLeft size={21} color={c.text} />
-          </Pressable>
-          <Pressable
+          </MotionPressable>
+          <MotionPressable
             accessibilityRole="button"
             accessibilityLabel="Next month"
+            pressedScale={pressScale.icon}
             onPress={() => move(1)}
             style={{ padding: 12 }}
           >
             <ChevronRight size={21} color={c.text} />
-          </Pressable>
+          </MotionPressable>
         </View>
         <View style={{ flexDirection: "row", marginBottom: 12 }}>
           {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
@@ -203,7 +206,7 @@ export default function Calendar() {
                 }}
               >
                 {day ? (
-                  <Pressable
+                  <MotionPressable
                     accessibilityRole="button"
                     accessibilityLabel={
                       formatDate(value) + (has ? ", has events" : "")
@@ -244,7 +247,7 @@ export default function Calendar() {
                         }}
                       />
                     ) : null}
-                  </Pressable>
+                  </MotionPressable>
                 ) : null}
               </View>
             );

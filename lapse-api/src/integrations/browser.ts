@@ -18,6 +18,7 @@ import {
   hash,
   httpsRequest,
   httpsUrl,
+  integrationPeer,
   opaque,
   privateHeaders,
   SCOPE,
@@ -208,7 +209,8 @@ export class IntegrationBrowser {
   @Get('oauth/authorize')
   async authorize(@Req() req: Request, @Res() res: Response) {
     this.secure(req, res);
-    await this.oauth.rate('browser:' + req.ip, 30);
+    const peer = integrationPeer(req, this.oauth.settings);
+    await this.oauth.rate('browser:' + peer, 30);
     if (req.originalUrl.length > 2048) throw browserError();
     const query = strings(req.query, [
       'client_id',
@@ -283,7 +285,8 @@ export class IntegrationBrowser {
       body.password.length > 128
     )
       throw browserError();
-    await this.oauth.rate('browser-login:' + req.ip, 15, 900);
+    const peer = integrationPeer(req, this.oauth.settings);
+    await this.oauth.rate('browser-login:' + peer, 15, 900);
     await this.oauth.rate('browser-account:' + email, 5, 900);
     let client: ClientRow | undefined;
     const rotated = secret();
@@ -388,7 +391,8 @@ export class IntegrationBrowser {
       ? await this.oauth.account(this.db, flow.user_id)
       : undefined;
     if (!owner || owner.token_version !== flow?.account_version) {
-      await this.oauth.rate('browser-manage:' + req.ip, 30);
+      const peer = integrationPeer(req, this.oauth.settings);
+      await this.oauth.rate('browser-manage:' + peer, 30);
       this.loginPage(res, 'manage', await this.start(res, 'manage'));
       return;
     }

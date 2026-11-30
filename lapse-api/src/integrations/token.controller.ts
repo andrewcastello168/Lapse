@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import {
   AUDIENCE,
   httpsRequest,
+  integrationPeer,
   opaque,
   privateHeaders,
   SCOPE,
@@ -28,10 +29,11 @@ export class IntegrationTokenController {
   @Post('oauth/token')
   async token(@Req() req: Request, @Res() res: Response) {
     this.secure(req, res);
-    await this.oauth.rate('token:' + req.ip, 120);
+    const peer = integrationPeer(req, this.oauth.settings);
+    await this.oauth.rate('token:' + peer, 120);
     const client = basic(req);
     if (!client) this.invalidClient(res);
-    await this.oauth.rate('token:' + req.ip + ':' + client.id, 60);
+    await this.oauth.rate('token:' + peer + ':' + client.id, 60);
     const body = form(req, [
       'grant_type',
       'code',
@@ -80,7 +82,8 @@ export class IntegrationTokenController {
   @Post('oauth/revoke')
   async revoke(@Req() req: Request, @Res() res: Response) {
     this.secure(req, res);
-    await this.oauth.rate('token-revoke:' + req.ip, 60);
+    const peer = integrationPeer(req, this.oauth.settings);
+    await this.oauth.rate('token-revoke:' + peer, 60);
     const client = basic(req);
     if (!client) this.invalidClient(res);
     const body = form(req, ['token', 'token_type_hint']);

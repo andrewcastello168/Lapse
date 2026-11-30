@@ -17,7 +17,13 @@ import {
   timezone,
 } from '../expiration/calendar.js';
 import type { UserItemRow } from '../expiration/models.js';
-import { hash, httpsRequest, privateHeaders, uuid } from './config.js';
+import {
+  hash,
+  httpsRequest,
+  integrationPeer,
+  privateHeaders,
+  uuid,
+} from './config.js';
 import { strings } from './http.js';
 import {
   IntegrationOAuth,
@@ -122,7 +128,8 @@ export class IntegrationResources {
   private async authorize(req: Request, res: Response): Promise<Identity> {
     privateHeaders(res);
     if (!httpsRequest(req, this.oauth.settings)) throw invalid();
-    await this.oauth.rate('resources-peer:' + req.ip, 1200);
+    const peer = integrationPeer(req, this.oauth.settings);
+    await this.oauth.rate('resources-peer:' + peer, 1200);
     const token = /^Bearer ([^\s]+)$/iu.exec(
       req.get('authorization') ?? '',
     )?.[1];

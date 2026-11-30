@@ -279,6 +279,50 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       };
     }
 
+    it('serves OAuth on the configured Vercel HTTPS origin and retains per-client IP limits', async () => {
+      const settings = integrationConfig({
+        LAPSE_INTEGRATION_ISSUER: config.issuer,
+        LAPSE_INTEGRATION_PRIVATE_KEY:
+          Buffer.from(signingPem).toString('base64'),
+        VERCEL: '1',
+        VERCEL_ENV: 'preview',
+      });
+      expect(settings?.vercel).toBe(true);
+      const host = new URL(config.issuer).host;
+      // Express receives plain HTTP once the managed ingress terminates TLS.
+      const upstream = request(app.getHttpAdapter().getInstance());
+      const metadata = (protocol: string, requestHost = host) =>
+        upstream
+          .get('/.well-known/oauth-authorization-server')
+          .set('Host', requestHost)
+          .set('X-Forwarded-Host', host)
+          .set('X-Forwarded-Proto', protocol);
+      await metadata('https').expect(400);
+      config.vercel = true;
+      try {
+        await metadata('https').expect(200);
+        await metadata('http').expect(400);
+        await metadata('https,http').expect(400);
+        await metadata('https', 'other-preview.example.test').expect(400);
+        const ip = '192.0.2.7';
+        await upstream
+          .post('/oauth/token')
+          .set('Host', host)
+          .set('X-Forwarded-Proto', 'https')
+          .set('X-Vercel-Forwarded-For', ip)
+          .type('form')
+          .send({ grant_type: 'refresh_token' })
+          .expect(401, { error: 'invalid_client' });
+        expect(
+          await db('lapse_integration_rate_limits')
+            .where({ bucket: hash('token:' + ip) })
+            .first('hits'),
+        ).toEqual({ hits: 1 });
+      } finally {
+        config.vercel = false;
+      }
+    });
+
     it('publishes discovery metadata, rejects altered callbacks and unauthorized scope, and protects consent against CSRF', async () => {
       const meta = await tls(
         api().get('/.well-known/oauth-authorization-server'),

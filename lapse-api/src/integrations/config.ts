@@ -43,6 +43,7 @@ export type IntegrationConfig = {
   publicKey: KeyObject;
   kid: string;
   proxy: string | null;
+  vercel: boolean;
 };
 
 export function integrationConfig(
@@ -70,7 +71,10 @@ export function integrationConfig(
     const kid = hash(
       publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
     ).slice(0, 32);
-    return { issuer: raw, signingKey, publicKey, kid, proxy };
+    const vercel =
+      env.VERCEL === '1' &&
+      (env.VERCEL_ENV === 'production' || env.VERCEL_ENV === 'preview');
+    return { issuer: raw, signingKey, publicKey, kid, proxy, vercel };
   } catch {
     throw new Error(
       'Invalid Lapse integration HTTPS issuer, RSA private key, or trusted TLS proxy configuration',
@@ -79,6 +83,13 @@ export function integrationConfig(
 }
 
 export function httpsRequest(req: Request, settings: IntegrationConfig) {
+  // Hosted Vercel Functions receive requests through its HTTPS ingress. Restrict
+  // OAuth to the configured issuer even if the deployment has other aliases.
+  if (settings.vercel)
+    return (
+      req.headers.host?.toLowerCase() === new URL(settings.issuer).host &&
+      req.headers['x-forwarded-proto'] === 'https'
+    );
   const peer = req.socket.remoteAddress?.replace(/^::ffff:/, '');
   return (
     req.secure ||
@@ -86,6 +97,13 @@ export function httpsRequest(req: Request, settings: IntegrationConfig) {
       peer === settings.proxy &&
       req.headers['x-forwarded-proto'] === 'https')
   );
+}
+
+export function integrationPeer(req: Request, settings: IntegrationConfig) {
+  const forwarded = req.headers['x-vercel-forwarded-for'];
+  if (settings.vercel && typeof forwarded === 'string' && isIP(forwarded))
+    return forwarded;
+  return req.ip;
 }
 
 export function privateHeaders(res: Response) {

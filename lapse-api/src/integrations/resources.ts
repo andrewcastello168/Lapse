@@ -1,58 +1,49 @@
 import {
+  Body,
   Controller,
+  Delete,
   Get,
   Inject,
   NotFoundException,
   Param,
+  Patch,
+  Post,
   Req,
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { Knex } from 'knex';
 import { DATABASE } from '../database/database.js';
+import { parseDate, timezone } from '../expiration/calendar.js';
+import { eventTimeline } from '../expiration/events.js';
+import { CreateTrackedItemDto } from '../user-items/dto/tracked-item.dto.js';
+import { RenewUserItemDto } from '../user-items/dto/renew-user-item.dto.js';
 import {
-  derived,
-  nextOccurrence,
-  parseDate,
-  timezone,
-} from '../expiration/calendar.js';
-import type { UserItemRow } from '../expiration/models.js';
-import {
-  hash,
   httpsRequest,
   integrationPeer,
   privateHeaders,
   uuid,
+  type ItemScope,
 } from './config.js';
 import { strings } from './http.js';
+import { asEvent, formatItem, ownedItems } from './item-views.js';
+import {
+  etag,
+  IntegrationMutations,
+  IntegrationUpdateDto,
+  type Operation,
+  type ResourceIdentity,
+} from './mutations.js';
 import {
   IntegrationOAuth,
   oauthError,
   type Identity,
 } from './oauth.service.js';
 
-type Item = Pick<
-  UserItemRow,
-  | 'id'
-  | 'item_name'
-  | 'mc_id'
-  | 'expiry_type'
-  | 'expiry_date'
-  | 'recurrence_years'
-  | 'recurrence_months'
-  | 'recurrence_days'
-  | 'renewal_mode'
-  | 'renewed_through'
-  | 'updated_at'
-  | 'version'
-  | 'schedule_revision'
-> & {
-  category_name: string | null;
-};
-
 const pageSize = 20;
 const scanSize = 200;
 const invalid = () => oauthError('invalid_request');
+
 function pageLimit(value: string | undefined) {
   if (value === undefined) return pageSize;
   if (!/^[1-9]\d?$/u.test(value) || Number(value) > pageSize) throw invalid();
@@ -83,39 +74,18 @@ function windowFor(from?: string, to?: string) {
   return { from, to };
 }
 
-function format(row: Item, zone: string, from?: string) {
-  const state = derived(row, zone);
-  const automatic =
-    row.expiry_type === 'RECURRING' && row.renewal_mode !== 'MANUAL';
-  const effective =
-    from && automatic ? nextOccurrence(row, from) : state.effective_expiry_date;
-  return {
-    id: row.id,
-    name: row.item_name,
-    categoryId: row.mc_id,
-    category: row.category_name,
-    expiryType: row.expiry_type,
-    effectiveExpiryDate: effective,
-    renewalMode: row.renewal_mode ?? null,
-    canRenew: state.can_renew,
-    version: hash(
-      JSON.stringify([
-        row.id,
-        row.item_name,
-        row.mc_id,
-        row.expiry_type,
-        row.expiry_date,
-        row.renewal_mode,
-        row.recurrence_years,
-        row.recurrence_months,
-        row.recurrence_days,
-        row.renewed_through,
-        row.updated_at,
-        row.version,
-        row.schedule_revision,
-      ]),
-    ),
-  };
+function kindFor(
+  value: string | undefined,
+  expanded: boolean,
+  allowAll = true,
+) {
+  const kind = value ?? (expanded && allowAll ? 'ALL' : 'EXPIRATION');
+  if (
+    kind === 'EXPIRATION' ||
+    (expanded && (kind === 'EVENT' || (allowAll && kind === 'ALL')))
+  )
+    return kind;
+  throw invalid();
 }
 
 @Controller('integrations/v1')
@@ -123,26 +93,38 @@ export class IntegrationResources {
   constructor(
     @Inject(DATABASE) private readonly db: Knex,
     private readonly oauth: IntegrationOAuth,
+    private readonly mutations: IntegrationMutations,
   ) {}
 
-  private async authorize(req: Request, res: Response): Promise<Identity> {
+  private async authorize(
+    req: Request,
+    res: Response,
+    scope: ItemScope | null = 'items:read',
+  ): Promise<ResourceIdentity> {
     privateHeaders(res);
     if (!httpsRequest(req, this.oauth.settings)) throw invalid();
     const peer = integrationPeer(req, this.oauth.settings);
-    await this.oauth.rate('resources-peer:' + peer, 1200);
+    await this.oauth.rate(res, 'resources-peer:' + peer, 1200);
     const token = /^Bearer ([^\s]+)$/iu.exec(
       req.get('authorization') ?? '',
     )?.[1];
     const identity = token ? await this.oauth.identity(token) : null;
-    if (!identity) {
+    if (!identity || !token) {
       res.set(
         'WWW-Authenticate',
         'Bearer realm="Lapse integrations", error="invalid_token"',
       );
       throw oauthError('invalid_token', 401);
     }
-    await this.oauth.rate('resources:' + identity.subject, 120);
-    return identity;
+    await this.oauth.rate(res, 'resources:' + identity.subject, 120);
+    if (scope && !identity.scopes.includes(scope)) {
+      res.set(
+        'WWW-Authenticate',
+        `Bearer realm="Lapse integrations", error="insufficient_scope", scope="${scope}"`,
+      );
+      throw oauthError('insufficient_scope', 403);
+    }
+    return { ...identity, token };
   }
 
   private zone(
@@ -156,38 +138,12 @@ export class IntegrationResources {
     return timezone(value);
   }
 
-  private itemsFor(userId: string) {
-    return (
-      this.db('user_items as i')
-        .leftJoin('master_categories as c', 'c.id', 'i.mc_id')
-        // Events share user_items on the current Android API. This grant covers
-        // expiration rows only, including owned lookups by ID.
-        .where({ 'i.user_id': userId, 'i.item_kind': 'EXPIRATION' })
-        .select<Item[]>(
-          'i.id',
-          'i.item_name',
-          'i.mc_id',
-          'i.expiry_type',
-          'i.expiry_date',
-          'i.renewal_mode',
-          'i.recurrence_years',
-          'i.recurrence_months',
-          'i.recurrence_days',
-          'i.renewed_through',
-          'i.updated_at',
-          'i.version',
-          'i.schedule_revision',
-          { category_name: 'c.name' },
-        )
-    );
-  }
-
   @Get('identity')
   async identity(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { subject } = await this.authorize(req, res);
+    const { subject } = await this.authorize(req, res, null);
     strings(req.query, []);
     return { subject, issuer: this.oauth.settings.issuer };
   }
@@ -202,19 +158,26 @@ export class IntegrationResources {
       'to',
       'timezone',
       'categoryId',
+      'kind',
     ]);
     const zone = this.zone(query.timezone, req.get('x-timezone'), identity);
     const dates = windowFor(query.from, query.to);
     const limit = pageLimit(query.limit);
     const category = positive(query.categoryId, 2147483647);
     if (query.cursor !== undefined && !uuid.test(query.cursor)) throw invalid();
-    const candidates = this.itemsFor(identity.userId).orderBy('i.id');
+    const expanded = identity.resourceVersion === 2;
+    const kind = kindFor(query.kind, expanded);
+    const candidates = ownedItems(this.db, identity.userId, expanded).orderBy(
+      'i.id',
+    );
+    if (kind !== 'ALL') candidates.where('i.item_kind', kind);
     if (query.cursor) candidates.where('i.id', '>', query.cursor);
     if (category) candidates.where('i.mc_id', category);
     if (dates)
       candidates.where((builder) =>
         builder
-          .whereRaw(
+          .where('i.item_kind', 'EVENT')
+          .orWhereRaw(
             "i.expiry_type in ('ONCE','RECURRING') and (i.expiry_type = 'ONCE' or i.renewal_mode = 'MANUAL') and coalesce(i.renewed_through,i.expiry_date) between ? and ?",
             [dates.from, dates.to],
           )
@@ -225,14 +188,22 @@ export class IntegrationResources {
       );
     const count = dates ? scanSize : limit;
     const rows = await candidates.limit(count + 1);
-    const items: ReturnType<typeof format>[] = [];
+    const items: ReturnType<typeof formatItem>[] = [];
     let processed = 0;
     for (const row of rows.slice(0, count)) {
-      const item = format(row, zone, dates?.from);
       processed++;
       if (
+        dates &&
+        row.item_kind === 'EVENT' &&
+        !eventTimeline(asEvent(row), dates.from, dates.to, zone).length
+      )
+        continue;
+      const item = formatItem(row, zone, expanded, dates?.from);
+      if (
         !dates ||
-        (item.effectiveExpiryDate &&
+        row.item_kind === 'EVENT' ||
+        ('effectiveExpiryDate' in item &&
+          item.effectiveExpiryDate &&
           item.effectiveExpiryDate >= dates.from &&
           item.effectiveExpiryDate <= dates.to)
       )
@@ -258,11 +229,73 @@ export class IntegrationResources {
     const query = strings(req.query, ['timezone']);
     const zone = this.zone(query.timezone, req.get('x-timezone'), identity);
     if (!uuid.test(id)) throw invalid();
-    const [row] = await this.itemsFor(identity.userId)
+    const expanded = identity.resourceVersion === 2;
+    const row = await ownedItems(this.db, identity.userId, expanded)
       .where('i.id', id)
-      .limit(1);
+      .first();
     if (!row) throw new NotFoundException('Item not found');
-    return format(row, zone);
+    const item = formatItem(row, zone, expanded);
+    res.set('ETag', etag(item.version));
+    return item;
+  }
+
+  private async mutate(req: Request, res: Response, operation: Operation) {
+    const identity = await this.authorize(
+      req,
+      res,
+      IntegrationMutations.scope(operation.action),
+    );
+    await this.oauth.rate(res, 'writes:' + identity.subject, 30);
+    strings(req.query, []);
+    const result = await this.mutations.execute(
+      identity,
+      operation,
+      req.get('idempotency-key'),
+      req.get('if-match'),
+    );
+    if (result.replayed) res.set('Idempotency-Replayed', 'true');
+    if (result.status === 204) {
+      res.status(204).end();
+      return;
+    }
+    res.set('ETag', etag(result.body.version));
+    if (result.status === 201)
+      res.set('Location', '/integrations/v1/items/' + result.body.id);
+    res.status(result.status).json(result.body);
+  }
+
+  @Post('items')
+  create(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: CreateTrackedItemDto,
+  ) {
+    return this.mutate(req, res, { action: 'create', body });
+  }
+
+  @Patch('items/:id')
+  update(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Param('id') id: string,
+    @Body() body: IntegrationUpdateDto,
+  ) {
+    return this.mutate(req, res, { action: 'update', id, body });
+  }
+
+  @Delete('items/:id')
+  remove(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
+    return this.mutate(req, res, { action: 'delete', id });
+  }
+
+  @Post('items/:id/renew')
+  renew(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Param('id') id: string,
+    @Body() body: RenewUserItemDto,
+  ) {
+    return this.mutate(req, res, { action: 'renew', id, body });
   }
 
   @Get('categories')
@@ -270,8 +303,9 @@ export class IntegrationResources {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    await this.authorize(req, res);
-    const query = strings(req.query, ['limit', 'cursor']);
+    const identity = await this.authorize(req, res);
+    const query = strings(req.query, ['limit', 'cursor', 'kind']);
+    const kind = kindFor(query.kind, identity.resourceVersion === 2);
     const limit = pageLimit(query.limit);
     const cursor = positive(query.cursor, 2147483647);
     const list = this.db('master_categories as c')
@@ -280,7 +314,10 @@ export class IntegrationResources {
         this.db('master_category_item_types as t')
           .select(this.db.raw('1'))
           .whereRaw('t.mc_id = c.id')
-          .where({ 't.item_kind': 'EXPIRATION', 't.is_active': true }),
+          .where('t.is_active', true)
+          .modify((types) => {
+            if (kind !== 'ALL') types.where('t.item_kind', kind);
+          }),
       )
       .orderBy('c.id')
       .limit(limit + 1);
@@ -300,8 +337,9 @@ export class IntegrationResources {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    await this.authorize(req, res);
-    const query = strings(req.query, ['limit', 'cursor', 'categoryId']);
+    const identity = await this.authorize(req, res);
+    const query = strings(req.query, ['limit', 'cursor', 'categoryId', 'kind']);
+    const kind = kindFor(query.kind, identity.resourceVersion === 2, false);
     const limit = pageLimit(query.limit);
     const cursor = positive(query.cursor);
     const category = positive(query.categoryId, 2147483647);
@@ -314,7 +352,7 @@ export class IntegrationResources {
           .andOn('p.item_kind', '=', 't.item_kind'),
       )
       .where({
-        't.item_kind': 'EXPIRATION',
+        't.item_kind': kind,
         't.is_active': true,
         'p.is_active': true,
         'i.is_active': true,

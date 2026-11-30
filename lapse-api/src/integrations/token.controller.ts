@@ -6,7 +6,8 @@ import {
   integrationPeer,
   opaque,
   privateHeaders,
-  SCOPE,
+  itemScopes,
+  SCOPES,
 } from './config.js';
 import { basic, form } from './http.js';
 import { IntegrationOAuth, oauthError } from './oauth.service.js';
@@ -30,10 +31,10 @@ export class IntegrationTokenController {
   async token(@Req() req: Request, @Res() res: Response) {
     this.secure(req, res);
     const peer = integrationPeer(req, this.oauth.settings);
-    await this.oauth.rate('token:' + peer, 120);
+    await this.oauth.rate(res, 'token:' + peer, 120);
     const client = basic(req);
     if (!client) this.invalidClient(res);
-    await this.oauth.rate('token:' + peer + ':' + client.id, 60);
+    await this.oauth.rate(res, 'token:' + peer + ':' + client.id, 60);
     const body = form(req, [
       'grant_type',
       'code',
@@ -65,7 +66,7 @@ export class IntegrationTokenController {
       ) {
         throw oauthError('invalid_request');
       }
-      if (body.scope !== undefined && body.scope !== SCOPE)
+      if (body.scope !== undefined && !itemScopes(body.scope))
         throw oauthError('invalid_scope');
     } else
       throw oauthError(
@@ -83,7 +84,7 @@ export class IntegrationTokenController {
   async revoke(@Req() req: Request, @Res() res: Response) {
     this.secure(req, res);
     const peer = integrationPeer(req, this.oauth.settings);
-    await this.oauth.rate('token-revoke:' + peer, 60);
+    await this.oauth.rate(res, 'token-revoke:' + peer, 60);
     const client = basic(req);
     if (!client) this.invalidClient(res);
     const body = form(req, ['token', 'token_type_hint']);
@@ -107,7 +108,7 @@ export class IntegrationTokenController {
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
-      scopes_supported: [SCOPE],
+      scopes_supported: SCOPES,
       token_endpoint_auth_methods_supported: ['client_secret_basic'],
       revocation_endpoint_auth_methods_supported: ['client_secret_basic'],
       authorization_response_iss_parameter_supported: true,

@@ -58,7 +58,19 @@ try {
     loadExtensions: ['.cjs'],
   };
   const integrationMigration = '202611300001_jarvis_integration_v1.cjs';
+  const itemCrudMigration = '202612010001_integration_item_crud.cjs';
   const [, names] = await db.migrate.latest(migrationConfig);
+  const [, revertedCrud] = await db.migrate.down({
+    ...migrationConfig,
+    name: itemCrudMigration,
+  });
+  if (
+    revertedCrud[0] !== itemCrudMigration ||
+    (await db.schema.hasTable('lapse_integration_item_requests'))
+  )
+    throw new Error(
+      'Item integration rollback did not remove only its new schema',
+    );
   const [, reverted] = await db.migrate.down({
     ...migrationConfig,
     name: integrationMigration,
@@ -80,6 +92,15 @@ try {
     !(await db.schema.hasTable('lapse_integration_grants'))
   )
     throw new Error('Delegated integration migration did not reapply');
+  const [, reappliedCrud] = await db.migrate.up({
+    ...migrationConfig,
+    name: itemCrudMigration,
+  });
+  if (
+    reappliedCrud[0] !== itemCrudMigration ||
+    !(await db.schema.hasTable('lapse_integration_item_requests'))
+  )
+    throw new Error('Item integration migration did not reapply');
   const after = JSON.stringify(
     await db('user_items')
       .select(

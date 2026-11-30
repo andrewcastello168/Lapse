@@ -9,6 +9,7 @@ import {
 @Module({
   imports: [AuthModule, DatabaseModule],
   providers: [NotificationsService],
+  exports: [NotificationsService],
   controllers: [NotificationsController, NotificationCronController],
 })
 export class NotificationsModule {}

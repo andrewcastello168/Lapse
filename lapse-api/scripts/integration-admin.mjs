@@ -4,6 +4,7 @@ import {
   clientId,
   hash,
   httpsUrl,
+  itemScopes,
   opaque,
 } from '../dist/integrations/config.js';
 
@@ -16,6 +17,9 @@ async function configure(tx, command) {
     const name = process.env.LAPSE_INTEGRATION_CLIENT_NAME?.trim();
     const secret = process.env.LAPSE_INTEGRATION_CLIENT_SECRET ?? '';
     const redirect = httpsUrl(process.env.LAPSE_INTEGRATION_REDIRECT_URI ?? '');
+    const scopes = itemScopes(
+      process.env.LAPSE_INTEGRATION_CLIENT_SCOPES ?? 'items:read',
+    );
     const reserved = [
       'code',
       'state',
@@ -28,6 +32,7 @@ async function configure(tx, command) {
       !name ||
       name.length > 120 ||
       !opaque.test(secret) ||
+      !scopes ||
       reserved.some((key) => redirect.searchParams.has(key))
     ) {
       throw new Error('Invalid approved client configuration');
@@ -36,6 +41,7 @@ async function configure(tx, command) {
       name,
       secret_digest: hash(secret),
       redirect_uri: redirect.href,
+      allowed_scope: scopes.join(' '),
       active: true,
     };
     // Lock registration even when this is the first configuration for the ID.

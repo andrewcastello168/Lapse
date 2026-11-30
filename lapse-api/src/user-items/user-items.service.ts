@@ -89,6 +89,9 @@ export class UserItemsService {
     };
   }
   async create(userId: string, dto: CreateUserItemDto, zone = 'UTC') {
+    return this.findOne(userId, await this.createRecord(userId, dto), zone);
+  }
+  async createRecord(userId: string, dto: CreateUserItemDto) {
     const schedule = this.schedule(dto);
     const notes = plainText(dto.notes, 4000);
     const notificationMessage = plainText(dto.notificationMessage, 300, 1200);
@@ -145,7 +148,7 @@ export class UserItemsService {
               .update({ next_check_at: t.fn.now(), item_cursor: null });
             return rows;
           });
-    return this.findOne(userId, row.id, zone);
+    return row.id;
   }
   preview(dto: CreateUserItemDto, zone: string) {
     return derived(this.schedule(dto), zone);
@@ -156,6 +159,10 @@ export class UserItemsService {
     dto: UpdateUserItemDto,
     zone = 'UTC',
   ) {
+    await this.updateRecord(userId, id, dto);
+    return this.findOne(userId, id, zone);
+  }
+  async updateRecord(userId: string, id: string, dto: UpdateUserItemDto) {
     const content = {
       ...(dto.notes !== undefined ? { notes: plainText(dto.notes, 4000) } : {}),
       ...(dto.notificationMessage !== undefined
@@ -238,9 +245,12 @@ export class UserItemsService {
           version: trx.raw('version + 1'),
         });
     });
-    return this.findOne(userId, id, zone);
   }
   async renew(userId: string, id: string, dto: RenewUserItemDto, zone = 'UTC') {
+    await this.renewRecord(userId, id, dto);
+    return this.findOne(userId, id, zone);
+  }
+  async renewRecord(userId: string, id: string, dto: RenewUserItemDto) {
     parseDate(dto.expected_expiry_date);
     parseDate(dto.new_expiry_date);
     if (dto.new_expiry_date <= dto.expected_expiry_date)
@@ -281,7 +291,6 @@ export class UserItemsService {
       if (!count)
         throw new ConflictException('This renewal was already handled');
     });
-    return this.findOne(userId, id, zone);
   }
   async remove(userId: string, id: string) {
     if (

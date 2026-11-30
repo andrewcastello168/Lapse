@@ -1,179 +1,137 @@
-# Lapse delegated integration v1
+# Lapse Integration API for JARVIS
 
-Phase 6B.1 gives an approved, confidential server-side client read-only access to expiration records for consenting Lapse accounts. Lapse owns authentication, consent, expiration and reminder delivery. There is no JARVIS database access. The JARVIS Phase 6A adapter remains in mock mode until a later JARVIS change implements and verifies live linking. See the [JARVIS integration contract](https://github.com/andrewcastello168/jarvis/blob/main/docs/LAPSE_INTEGRATION.md).
+Third-party servers can create, list, read, update, renew, and delete owned expirations and events. Use the [OpenAPI 3.1 contract](lapse-integration.openapi.json) for request and response schemas. The examples here use an illustrative issuer and synthetic item information.
 
-## Android compatibility
+## OAuth connection
 
-This implementation starts from Lapse `main` at `153f08a67a2a7722b1bff0a05b9c4dd2c3f5ad88`, which includes Events, the revised reminder pipeline and Android navigation fixes. Its Android app uses the regular authenticated `/v2/user-items`, `/v2/catalog`, `/v2/timeline` and `/v2/reminders` routes. The delegated API adds separate read-only routes with `items:read`. An ordinary account still sees its own Events. JARVIS can read only the account's expiration items and active expiration categories and templates, including when an Event ID is explicitly supplied. Notes, reminder messages, locations and meeting URLs are outside the integration scope.
+Lapse accepts confidential clients registered by an operator. The JARVIS backend holds the client secret and tokens. Begin OAuth in an authenticated JARVIS session. Store a one-use state and PKCE verifier for at most five minutes, bound to that JARVIS account, issuer, client and callback.
 
-## Enablement and approved clients
+Redirect the user to the configured HTTPS issuer at `GET /oauth/authorize` with the following parameters.
 
-The integration is disabled when both integration issuer and key are unset. Enabling it requires a signing key and a canonical HTTPS issuer. Hosted Vercel supplies the issuer domain automatically. Apply migrations with the existing Lapse migration runner before enabling routes.
-
-| Variable | Purpose |
-| --- | --- |
-| `LAPSE_INTEGRATION_ISSUER` | Optional override on hosted Vercel and required elsewhere when the integration is enabled. Use the exact public HTTPS origin, without a path or trailing slash. |
-| `LAPSE_INTEGRATION_PRIVATE_KEY` | Base64-encoded PEM RSA private key of at least 2,048 bits. Provision independently of ordinary `JWT_SECRET`. Only Lapse holds it. |
-| `LAPSE_INTEGRATION_TLS_PROXY` | Optional IP for a self-hosted immediate proxy. That peer must terminate TLS, overwrite `X-Forwarded-Proto` and restrict direct backend access. Leave empty for hosted Vercel or direct Nest TLS. |
-| `LAPSE_INTEGRATION_CLIENT_ID` | Operator command only. Stable approved client identifier, 3–80 characters from letters, digits, dot, underscore or hyphen. |
-| `LAPSE_INTEGRATION_CLIENT_NAME` | Operator command only. Human-readable display name used on consent and revocation pages. |
-| `LAPSE_INTEGRATION_CLIENT_SECRET` | Operator command only. Independent 32 random bytes encoded as 43 base64url characters without padding. Deliver to the JARVIS server via secret management. |
-| `LAPSE_INTEGRATION_REDIRECT_URI` | Operator command only. Exact canonical HTTPS callback for the client. No credentials, fragment or OAuth response query parameter names. One callback per client ID. |
-
-The following command produces the expected private key encoding. Capture the result through the deployment's secret manager.
-
-```bash
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 | openssl base64 -A
+```text
+response_type=code
+client_id=jarvis-integration
+redirect_uri=https://jarvis.example.test/oauth/lapse/callback
+scope=items:read items:create items:update items:delete
+state=<22–256 base64url characters>
+code_challenge=<unpadded base64url SHA-256 of the verifier>
+code_challenge_method=S256
+resource=urn:lapse:integrations:v1
 ```
 
-From `lapse-api`, run `pnpm build` and then `node --env-file=.env scripts/integration-admin.mjs register`. Registration is explicit and has no public API. Reapplying identical values is idempotent. Changing a registered client's configuration rotates its revision, invalidates outstanding consent/codes and revokes active grants. With the client ID set, `node --env-file=.env scripts/integration-admin.mjs disable` deactivates the client and revokes its grants. A re-enabled client must link again.
+URL-encode each parameter. Request only the scopes needed. The verifier must contain 43–128 RFC 7636 unreserved characters. The callback must exactly match registration. The audience parameter is optional and has only the value above. Users sign in and approve the requested permissions in Lapse. The Lapse interaction uses a Secure, HttpOnly, SameSite=Strict cookie and checks Origin and CSRF.
 
-Use the existing server database access boundary. Keep integration tables inaccessible from the Supabase Data API and do not create a JARVIS database account. At the TLS edge, suppress integration authorization headers, cookies, query strings, request bodies and response `Location` from logs. Set ingress header and request limits and TLS before exposing the routes. Network limits use Vercel's client IP header on hosted Vercel and the immediate network peer elsewhere, with tighter account/client limits where applicable. If several callers share a proxy, monitor the shared peer limit.
+| Scope | Permission |
+| --- | --- |
+| `items:read` | List and read owned items and active catalogs, including event schedule details, notes and notification messages. |
+| `items:create` | Create owned expirations and events. |
+| `items:update` | Update owned items and reminders or explicitly renew an expiration. |
+| `items:delete` | Delete owned items and cancel their future reminders. |
 
-## Deploy the Lapse API to Vercel
+Check returned `iss` and atomically consume the matching `state` before handling `code` or `error=access_denied`. Codes are opaque, single-use and expire after 90 seconds. Exchange them with HTTP Basic and a form body. Credentials in the form body and JSON token requests are unsupported.
 
-1. In the Vercel project for the API, use `lapse-api` as the Root Directory and select Node.js 22.x or 24.x. Vercel detects NestJS from `src/main.ts` and serves the existing paths directly, including the OAuth and discovery routes. Use the existing Lapse API environment settings for the deployment. [NestJS on Vercel](https://vercel.com/docs/frameworks/backend/nestjs)
-2. Enable access to **System Environment Variables** in Vercel. Add `LAPSE_INTEGRATION_PRIVATE_KEY` as a sensitive server-side variable for the environment. Leave `LAPSE_INTEGRATION_TLS_PROXY` empty. In production, Lapse uses the HTTPS domain in `VERCEL_PROJECT_PRODUCTION_URL`. In Preview, it uses `VERCEL_BRANCH_URL` with `VERCEL_URL` as a fallback. Choose that HTTPS origin as the Lapse URL in JARVIS. If you prefer another domain assigned to the same deployment, set `LAPSE_INTEGRATION_ISSUER` to that origin. Lapse only serves OAuth requests on the selected host over HTTPS. [Vercel system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) · [Vercel request headers](https://vercel.com/docs/headers/request-headers)
-3. Use the existing Lapse migration procedure to apply `202611300001_jarvis_integration_v1.cjs` before enabling consent, token exchange, or resource access in that database. Migrations run separately from the Vercel build and request handler.
-4. Redeploy after changing the environment variables. The public discovery check is `GET /.well-known/oauth-authorization-server` on the issuer domain. It should return HTTP 200 with the configured issuer. `GET /.well-known/jwks.json` should return the public RSA key. For browser and server-to-server access, those routes and the OAuth/resource routes must be reachable on the chosen domain without an additional Vercel sign-in prompt.
-5. Register the JARVIS confidential client using the operator command once JARVIS has an exact HTTPS callback. The client ID, name, secret and redirect URI are operator inputs. Discovery does not require client registration.
+```bash
+curl -u "$LAPSE_CLIENT_ID:$LAPSE_CLIENT_SECRET" \
+  --data-urlencode grant_type=authorization_code \
+  --data-urlencode "code=$LAPSE_CODE" \
+  --data-urlencode "code_verifier=$PKCE_VERIFIER" \
+  --data-urlencode redirect_uri=https://jarvis.example.test/oauth/lapse/callback \
+  https://lapse.example.test/oauth/token
+```
 
-For a Preview or an isolated smoke test, use the Preview API domain and a separate database and signing key.
+The response includes `access_token` (RS256 JWT), `refresh_token` (opaque), `token_type=Bearer`, `expires_in=600` and the canonical space-separated `scope`. Discovery and public keys are at `/.well-known/oauth-authorization-server` and `/.well-known/jwks.json`. When verifying a JWT, pin RS256, match `kid`, `typ=at+jwt`, the configured issuer, `aud=urn:lapse:integrations:v1`, and expected client and scopes, and validate `sub`, `iat` and `exp`. Use `GET /integrations/v1/identity` with the delegated token to bind the saved connection by `(issuer, subject)`. The pairwise subject is stable across relinks and omits account credentials and internal account IDs.
 
-## OAuth authorization
+Refresh with the same token endpoint, Basic authentication, `grant_type=refresh_token` and `refresh_token`. An optional `scope` must be a subset of the current refresh token's scopes. Narrowing is carried forward on later rotations. Already-issued access tokens keep their scopes until expiry or grant revocation. The grant and refresh family expire after 30 days. Serialize refreshes per connection, replace the refresh token atomically and avoid automatically replaying a refresh with an unknown outcome. Reusing a consumed refresh token revokes the family and grant, including its replacements. Require relinking if the token exchange outcome is uncertain. Replaying an already-exchanged authorization code within its lifetime also revokes the resulting connection.
 
-1. JARVIS starts inside an authenticated JARVIS server session. Generate a random one-use state and PKCE verifier and retain them server-side for at most five minutes. Bind both to the JARVIS owner, client, issuer and callback. The verifier is 43–128 RFC 7636 unreserved characters. Compute the challenge as unpadded base64url SHA-256 of the verifier.
-2. Redirect the browser to `GET /oauth/authorize` with these parameters. Lapse checks the callback byte-for-byte against the registered value before any redirect. Authorization and connected applications pages require HTTPS and have no third-party content or scripts.
+Store both tokens encrypted on the JARVIS server. Pin the configured HTTPS issuer, disable redirects for server-to-server calls, and keep secrets out of logs and browser storage. Unlink using `POST /oauth/revoke` with Basic authentication and form field `token` (access or refresh). Successful, unknown and already-revoked tokens receive an empty 200. Users can revoke a connection at `GET /account/connections`. Revoked grants, inactive clients/accounts and changes to the account token version invalidate delegated access. Both session systems continue to enforce their own token audience and permissions.
 
-   ```text
-   response_type=code
-   client_id=jarvis-integration
-   redirect_uri=https://jarvis.example.test/oauth/lapse/callback
-   scope=items:read
-   state=<22–256 base64url characters>
-   code_challenge=<43 base64url characters>
-   code_challenge_method=S256
-   resource=urn:lapse:integrations:v1
-   ```
+## Resource endpoints
 
-   `resource` is optional. If supplied, its only accepted value is the audience above. Lapse authenticates the user on Lapse using its existing password verification. The browser interaction cookie is a short-lived, one-purpose `__Host-` cookie with Secure, HttpOnly and SameSite=Strict. Lapse rotates it after sign-in. Form actions check both Origin and a cookie-bound CSRF token. Consent lists the exact read scope and requires an explicit decision. The browser flow does not issue an ordinary Lapse session or expose credentials to JARVIS.
-3. Lapse returns a 303 to the registered callback with `code`, `state` and `iss`. A denial returns `error=access_denied`, `state` and `iss`. Invalid client/callback requests stay on Lapse. The code is opaque, expires after 90 seconds and is single-use. JARVIS checks `iss` and atomically consumes state before exchanging the code.
-4. Exchange over HTTPS using `POST /oauth/token`, `application/x-www-form-urlencoded` and `Authorization: Basic <base64(client_id:client_secret)>`. These client identifier and secret alphabets are URL-safe. Client credentials in the request body are unsupported.
+All paths below are under `/integrations/v1`. Supply `Authorization: Bearer <access_token>`. Resource writes with bodies use `Content-Type: application/json` and accept up to 24 KiB. DELETE has no body. Responses use `Cache-Control: no-store`.
 
-   ```bash
-   curl -u "$SYNTHETIC_CLIENT_ID:$SYNTHETIC_CLIENT_SECRET" \
-     --data-urlencode grant_type=authorization_code \
-     --data-urlencode "code=$SYNTHETIC_CODE" \
-     --data-urlencode "code_verifier=$SYNTHETIC_PKCE_VERIFIER" \
-     --data-urlencode redirect_uri=https://jarvis.example.test/oauth/lapse/callback \
-     https://lapse.example.test/oauth/token
-   ```
-
-   ```json
-   {
-     "access_token": "<signed bearer JWT>",
-     "refresh_token": "<opaque 43-character base64url token>",
-     "token_type": "Bearer",
-     "expires_in": 600,
-     "scope": "items:read"
-   }
-   ```
-
-   Verify the RS256 signature using `GET /.well-known/jwks.json` and the issuer metadata at `GET /.well-known/oauth-authorization-server`. Verify `typ=at+jwt`, configured `iss`, exact `aud=urn:lapse:integrations:v1`, `client_id`, `scope`, `sub`, `iat` and `exp`. Tokens include opaque `grant_id`, `family_id` and `jti`. Use the verified identity endpoint to bind the connection by `(issuer, subject)`. A subject is stable across relinking for the same Lapse account and approved client. It is distinct across clients and exposes neither account email nor the ordinary Lapse account ID. Account changes require explicit unlinking or selection in JARVIS.
-5. To renew, send `grant_type=refresh_token` and `refresh_token` to the same endpoint with Basic client authentication. Optional `scope` may only be `items:read`. Exchange the current token once and replace it atomically with the returned token. The grant and family have a 30-day absolute lifetime. Concurrent or reused refresh requests revoke the grant and family, including the successor. Serialize refreshes in JARVIS. If the response is lost after dispatch, require relinking instead of automatically replaying. Reusing an exchanged code during its lifetime also revokes the issued grant. Bad PKCE or a mismatched callback consumes an unredeemed code. Expected token errors return `{"error":"invalid_grant"}`, `invalid_scope`, `invalid_request` or `unsupported_grant_type` with HTTP 400 as applicable. Failed client authentication is HTTP 401 with a Basic challenge. Oversize paths/bodies, unsupported body types and rate limits use HTTP 414, 413, 415 and 429 respectively.
-
-Keep both token types server-side in JARVIS. Do not put them in browser storage, mobile clients, links, logs or analytics. Use an encrypted credential or vault reference. The client should allowlist the fixed HTTPS issuer, validate bounded response schemas, disable redirects, and drop the saved credential on disconnect. For v1, Lapse serves one active signing key. Replacing it invalidates existing access tokens, which can be refreshed with still-valid delegated refresh tokens.
-
-## Connected applications and revocation
-
-Lapse users can sign in at `GET /account/connections` and revoke a listed connection in the Lapse-owned browser interface. A client can call `POST /oauth/revoke` with Basic authentication and a form body containing `token` (access or refresh, with optional `token_type_hint`). It returns an empty HTTP 200 for successful, unknown or already revoked tokens and never revokes a grant held by another client.
-
-Subsequent resource authorization checks observe revocation, including for an access token that has yet to expire. Every resource request checks current scope, client status, account status and token version, grant and family state and expiry, and signed identity. Suspending an account or changing the ordinary token version invalidates its delegated grants. Revoking an integration alone leaves ordinary Lapse sessions active. Delegated tokens cannot call ordinary Lapse account endpoints, and ordinary tokens cannot call delegated endpoints.
-
-## Read-only resource API
-
-Every request uses `Authorization: Bearer <delegated access_token>` and requires `items:read`. Unauthorized requests return HTTP 401 with `{"error":"invalid_token"}`. Missing or other-owned item IDs return the same HTTP 404. Invalid or duplicate parameters return HTTP 400. Results carry `Cache-Control: no-store`.
-
-| Request | Accepted query | Response |
+| Request | Scope | Success |
 | --- | --- | --- |
-| `GET /integrations/v1/identity` | None | `{ subject: string, issuer: string }` |
-| `GET /integrations/v1/items` | `limit`, `cursor`, paired `from` and `to`, `timezone`, `categoryId` | `{ items: Item[], nextCursor: string \| null }` |
-| `GET /integrations/v1/items/:id` | `timezone`; path ID is a UUID | `Item` |
-| `GET /integrations/v1/categories` | `limit`, `cursor` | `{ items: { id: number, name: string }[], nextCursor: string \| null }` |
-| `GET /integrations/v1/master-items` | `limit`, `cursor`, `categoryId` | `{ items: { id: number, name: string, categoryId: number }[], nextCursor: string \| null }` |
+| `GET /identity` | Any valid grant | 200 with `{subject, issuer}` |
+| `GET /categories` | `items:read` | 200 with a page of category IDs and names |
+| `GET /master-items` | `items:read` | 200 with a page of template IDs, names and category IDs |
+| `GET /items` | `items:read` | 200 with `{items, nextCursor}` |
+| `GET /items/{id}` | `items:read` | 200 with the item and its `ETag` |
+| `POST /items` | `items:create` | 201 with `{id, version}`, `ETag` and `Location` |
+| `PATCH /items/{id}` | `items:update` | 200 with `{id, version}` and `ETag` |
+| `POST /items/{id}/renew` | `items:update` | 200 with `{id, version}` and `ETag` |
+| `DELETE /items/{id}` | `items:delete` | 204 |
 
-Catalogs list active expiration categories and expiration templates. Templates also require an active master item, category and category-to-kind mapping. IDs in the catalogs are positive integers. Catalog pages are ascending by ID, and item pages are ascending by UUID. Treat `nextCursor` as opaque, preserve filters between pages and stop when it is null. `limit` defaults to 20 and accepts 1–20, inclusive. Filtered item pages may contain fewer rows or be empty while a cursor is present because each request scans a bounded 200 candidates. The delegated subject determines item ownership on the server. The resource API uses the existing expiration schedule logic and reads the current item and schedule revisions for its opaque version.
+New grants with `items:read` include both kinds. Existing grants from the read-only release retain the original expiration-only response schema until the user consents again. Those grants exclude events by ID and hide the new fields. Mobile routes, session tokens and reminder preferences continue to use the existing services.
 
-Item projections have these exact fields. Dates are `YYYY-MM-DD`, without time of day.
+List filters include `kind=ALL|EXPIRATION|EVENT`, `categoryId`, and paired inclusive `from` and `to` dates of at most 93 calendar days. Use `timezone` or the `X-Timezone` header for list dates and expiration display status. They must agree if both are sent. The fallback is the account timezone, then UTC. Event recurrence uses the event's stored IANA timezone. A matching event appears once per page result, even if it has several overlapping occurrences. Expiration ranges select the next occurrence within the window for automatic recurrence. Manual items use the outstanding confirmed date or anchor, and `NEVER` items are excluded from date-filtered results.
+
+Page limits are 1–20, with 20 as the default. Pass `nextCursor` back as `cursor` with the original filters until it is null. A date-filtered page can be empty with a non-null cursor because candidate scans are bounded. Categories and templates are ordered by numeric ID; items by UUID. Discover templates with `/master-items?kind=EVENT` or `kind=EXPIRATION`. Templates default to expirations. Categories default to all active mappings for new grants.
+
+### Create and update
+
+For custom items send an active category ID (`mcId`) and `itemName`. For templates send the active template ID (`miId`) for the chosen kind. Use the catalog to look up IDs. An example timed event body follows.
 
 ```json
 {
-  "id": "c526cd20-3139-4178-8845-0433d78ddb5f",
-  "name": "Synthetic domain renewal",
-  "categoryId": 2,
-  "category": "Subscriptions",
-  "expiryType": "RECURRING",
-  "effectiveExpiryDate": "2032-02-29",
-  "renewalMode": "AUTOMATIC",
-  "canRenew": false,
-  "version": "07a6e1265011fe119592f74c84282748294e47d38e8a2c4a5af7e5b0d9c812f73"
+  "itemKind": "EVENT",
+  "itemName": "Follow-up appointment",
+  "mcId": 10,
+  "repeatMode": "RECURRING",
+  "recurrenceDays": 7,
+  "notes": "Bring the previous results",
+  "notificationMessage": "Leave for the appointment",
+  "reminderTimes": [5, 60],
+  "event": {
+    "startDate": "2032-03-06",
+    "startTime": "21:05",
+    "allDay": false,
+    "timezone": "Asia/Jakarta"
+  }
 }
 ```
 
-`id`, `name` and `version` are strings. `categoryId` is an integer, and `category` is a string or null. `expiryType` is `ONCE`, `NEVER` or `RECURRING`. `effectiveExpiryDate` is a date string or null. `renewalMode` is `MANUAL`, `AUTOMATIC` or null. `canRenew` is a boolean derived by Lapse for the item's current state. `version` is opaque and independent of the selected timezone or projected date window.
+The five-minute reminder is due at 21:00 in the event's timezone and the sixty-minute reminder at 20:05. For all-day events use `allDay: true` and optionally `event.reminderTime` (a local `HH:mm`). With no override the scheduler uses existing date-only defaults. For expirations send `expiryType` (`ONCE`, `NEVER`, or `RECURRING`) and an `expiryDate` when applicable. Recurring expirations support `renewalMode` and the same combined year, month and day recurrence fields as the app. `reminderTimes` uses integer minutes before timed events (0–525600), or integer days before all-day events and expirations (0–365). Omit the field on PATCH to preserve the current setting. Explicit `null` inherits defaults, `[]` disables and an array replaces the offsets. Existing device eligibility, global notification settings and conditional scheduler behavior apply.
 
-A list may specify both `from` and `to` for an inclusive range of at most 93 local calendar days. Use validated IANA `timezone` on list or detail. `X-Timezone` is also accepted, and it must agree if the query supplies the timezone. Otherwise the service uses the Lapse account timezone and defaults to UTC. The unfiltered list and detail apply ordinary Lapse effective dates. In a filtered list, Lapse chooses the first automatic occurrence in the requested range using the existing month-end and recurrence functions. An automatic item appears at most once per result set. Manual items use the outstanding date, once items use their fixed date, and never-expiring items do not match a range.
+Send only changed fields in PATCH. If replacing `event`, send the full nested event details, including its original timezone unless deliberately changing it. Read responses include the stored duration and anchor occurrence so a client can reconstruct a nested event update. For notes and custom notification messages use `null` or an empty string to clear. Item kind and template ID cannot be edited. When changing an expiration schedule would reset an existing manual confirmation, include `resetConfirmation: true` and the prior `expectedRenewedThrough`. For explicit renewal send `expected_expiry_date` equal to the current outstanding date and a strictly later `new_expiry_date`. Renew supports one-time and manually renewed expirations. Recurring renewals preserve the original recurrence anchor.
 
-```bash
-curl -G https://lapse.example.test/integrations/v1/items \
-  -H "Authorization: Bearer $SYNTHETIC_ACCESS_TOKEN" \
-  --data-urlencode from=2032-02-01 --data-urlencode to=2032-02-29 \
-  --data-urlencode timezone=Asia/Bangkok --data-urlencode limit=20
-```
+### Safe writes and retries
 
-## Schema, migration, and retention
+- Each write requires an `Idempotency-Key` of 8–128 URL-safe characters. Generate one unique key per logical action. Retain it in JARVIS until the outcome is known, and reuse it with the same method, path, body and precondition after ambiguous transport failures.
+- PATCH, renew and DELETE require the current quoted `If-Match` value from a detail or successful write. Missing preconditions return 428, stale versions return 412, and reuse of a key with different contents returns 409. Use a new key for a new operation or an intentional retry with a changed body or ETag.
+- The database commits the item and receipt in one transaction. An identical retry returns the original status and receipt with `Idempotency-Replayed: true`, even after a subsequent edit or deletion. The caller still needs a valid scoped token. Receipts contain only ID, version and status. For latest state, read the item separately.
+- Treat 401 as missing or invalid token, 403 as missing scope, and 404 as missing or other-owned item. 400 covers invalid query, DTO or business inputs. 413 and 415 indicate body size and content-type failures. On 429 honor `Retry-After`. For an ambiguous 5xx retry the same idempotent operation with backoff. Resource errors use `{error}` or `{statusCode, message}`. The OpenAPI document describes both shapes.
 
-`202611300001_jarvis_integration_v1.cjs` is additive. It creates the following protected PostgreSQL tables under `public`. All timestamps are `timestamptz`.
+## Deployment and database
 
-| Table | Data and ownership |
+Apply `202611300001_jarvis_integration_v1.cjs` if absent, then `202612010001_integration_item_crud.cjs` using the Lapse migration runner before releasing this API. The CRUD migration preserves old grant scope and visibility. It adds a per-client scope allowlist, a grant/code resource version, a refresh scope, an item ID on audit entries and one protected idempotency table. It does not migrate Items or modify existing reminders. After write traffic, the migration refuses rollback while incompatible scope records or receipts exist. Disable the write-enabled client and investigate before considering a rollback.
+
+| Variable | Purpose |
 | --- | --- |
-| `lapse_integration_clients` | Approved client ID, display name, exact redirect URI, secret digest, revision and active status. |
-| `lapse_integration_subjects` | Pairwise UUID per unique Lapse account and client. Kept to preserve identity across relinking and removed on account deletion. |
-| `lapse_integration_grants` | Account, client, scoped subject, account token version, expiry and revocation. The composite reference enforces subject ownership and one nonrevoked grant is allowed per account/client. |
-| `lapse_integration_codes` | SHA-256 digest, account and client revision, exact callback, S256 challenge, scope, expiry and consume/grant checkpoint. |
-| `lapse_integration_families` | One family per grant with expiry and revocation. |
-| `lapse_integration_refresh` | SHA-256 digest, family and consumption time. Retains consumed digests while the family is usable to detect replay. |
-| `lapse_integration_interactions` | Expiring hashed cookie, browser purpose, ownership/version and pending authorization parameters. |
-| `lapse_integration_audit` | Account, client, event type and time. Contains no raw tokens, passwords, item data or authorization request bodies. |
-| `lapse_integration_rate_limits` | Hashed rate buckets, counters and expiry. |
+| `LAPSE_INTEGRATION_ISSUER` | Exact public HTTPS origin, no path or trailing slash. Optional on hosted Vercel where system variables supply the domain. |
+| `LAPSE_INTEGRATION_PRIVATE_KEY` | Base64 PEM RSA key of at least 2,048 bits, separate from the mobile session signing key. |
+| `LAPSE_INTEGRATION_TLS_PROXY` | Immediate trusted TLS proxy IP on self-hosted servers. Leave unset on hosted Vercel or direct TLS. |
+| `LAPSE_INTEGRATION_CLIENT_ID`, `LAPSE_INTEGRATION_CLIENT_NAME` | Operator command only. Approved client identity and consent display name. |
+| `LAPSE_INTEGRATION_CLIENT_SECRET` | Operator command only. Independent 32 random bytes as unpadded 43-character base64url. |
+| `LAPSE_INTEGRATION_REDIRECT_URI` | Operator command only. Exact registered HTTPS callback. |
+| `LAPSE_INTEGRATION_CLIENT_SCOPES` | Operator command only. Defaults to `items:read`. Set the space-separated scopes the approved client may request. |
 
-The item list reuses the existing owner, item kind and ID index. The migration adds a grant-revocation trigger on `master_users`. It does not rewrite existing rows or expiry schedules. Rollback removes only the integration schema and trigger and requires users to relink after reapplication. Use a separate maintenance window and approved database configuration for a deployed rollback. The operator command `node --env-file=.env scripts/integration-admin.mjs prune` deletes up to 500 expired rows per table each run. It removes expired interactions, codes and rate windows, grants expired or revoked more than seven days earlier with their token families, and audit entries older than 90 days. No maintenance scheduler is installed. Run this command periodically in an approved deployment and apply the deployment's backup retention policy.
+From `lapse-api`, build and run `node --env-file=.env scripts/integration-admin.mjs register` against the intended database. An identical registration is idempotent. Changing client credentials, callback or scope configuration revokes existing grants and invalidates pending interactions. Ask the user to consent again. Use `scripts/integration-admin.mjs disable` with the approved client ID to disable it. Enable hosted Vercel system environment variables and use `lapse-api` as the project root with Node.js 22.x or 24.x. The derived issuer uses `VERCEL_PROJECT_PRODUCTION_URL` for production or `VERCEL_BRANCH_URL` with `VERCEL_URL` as fallback for preview. Use an explicit issuer to select a different HTTPS domain. Use an isolated database and signing key in Preview. Allow the required browser and backend paths through deployment protection. Check discovery and direct HTTPS access on the selected host before connecting JARVIS. [NestJS on Vercel](https://vercel.com/docs/frameworks/backend/nestjs)
 
-## Local verification
+OAuth state, request rate buckets, grant checks, idempotency and write audit data persist in PostgreSQL across instances. Resource budgets are 120 calls per pairwise subject and 1,200 per peer per minute, with a separate 30-write limit per subject per minute. Keep integration tables unavailable to Supabase Data API roles. Ensure ingress does not collect auth headers, cookies, request URLs with secrets, bodies or redirect destinations. Use the existing `node --env-file=.env scripts/integration-admin.mjs prune` command to clean expired grants, interactions, codes and rate windows and audit entries older than 90 days. Receipts remain linked to the account and registered client to prevent a delayed retry from creating duplicates. They are deleted on account deletion. No scheduler or extra infrastructure is installed for this API.
 
-The following commands run the existing API suites and the new delegated HTTPS suite against a disposable PostgreSQL 17 container. Use Node.js 24, pnpm and OpenSSL. From `lapse-api`:
+## Isolated verification
+
+Use OpenSSL, Node.js, pnpm, and a dedicated PostgreSQL 17 instance. Run these commands from `lapse-api`.
 
 ```bash
-docker run --rm --name lapse-integration-test-postgres \
-  -e POSTGRES_PASSWORD=lapse-local-tests -e POSTGRES_DB=lapse_events_test \
-  -p 127.0.0.1:55432:5432 -d postgres:17
+docker run --rm --name lapse-integration-test-postgres -e POSTGRES_PASSWORD=lapse-local-tests -e POSTGRES_DB=lapse_events_test -p 127.0.0.1:55432:5432 -d postgres:17
 docker exec lapse-integration-test-postgres pg_isready -U postgres -d lapse_events_test
-pnpm install --frozen-lockfile
-pnpm lint && pnpm typecheck && pnpm test && pnpm build
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
 node scripts/test-local-db.mjs
 docker stop lapse-integration-test-postgres
 ```
 
-The runner creates a disposable local database, applies all current migrations, rolls back and reapplies only the integration migration, then gives the delegated suite its own clone so its catalog fixtures cannot change the legacy tests. The integration suite trusts its own ephemeral TLS certificate and exercises Lapse sign-in, consent, revocation and access to the live expiration model with synthetic accounts. The Event isolation test creates an owned Event through the same endpoint used by Android and checks that its ID and Event-only catalog entries are excluded from the delegation. Real device installation and JARVIS's live adapter are separate verification steps.
-
-## Future write contracts
-
-The deployed read-only contract grants only `items:read`. The following contracts are reserved for a separate reviewed implementation. All writes must require an explicitly scoped user grant and a durable idempotency key. The verified mutation result and payload digest must be stored atomically with the action. An identical retry returns the original result, a mismatching request returns a conflict, and an owner-bound bounded status lookup resolves ambiguous outcomes before any retry.
-
-| Future scope | Route and concurrency |
-| --- | --- |
-| `items:create` | `POST /integrations/v1/items`. Accept either an active master item or a custom name plus active category. Use Lapse's existing typed expiry schedule, date-only validation and recurrence restrictions. |
-| `items:update` | `PATCH /integrations/v1/items/:id`. Initially allow name and category only with `If-Match` carrying the latest opaque version. Schedule edits require a separate contract for `expectedRenewedThrough` and reset handling. |
-| `items:renew` | `POST /integrations/v1/items/:id/renew`. Require `If-Match` plus `expected_expiry_date` equal to the current effective date and strictly later `new_expiry_date`. Recheck under the existing renewal transaction. |
-
-The native Lapse app continues using its existing session and item endpoints. Connected applications are managed via the Lapse web interface in this release. No delegated deletion or time-of-day reminders are part of the contract.
+The test runner connects only to loopback and does not load the production environment file. It installs current migrations, tests clean integration rollback and reapplication, checks legacy row invariants and deletes its disposable databases after the suite. The OAuth tests use a real loopback HTTPS listener, PostgreSQL and Lapse authentication with isolated fixture accounts. For JARVIS rollout, implement or configure its live adapter against this contract, register the exact callback, then verify consent and all four scoped actions against a separately configured nonproduction issuer.

@@ -1,4 +1,4 @@
-import { urlencoded } from 'express';
+import { json, urlencoded } from 'express';
 import type { INestApplication } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { clientId, opaque, privateHeaders } from './config.js';
@@ -12,35 +12,54 @@ export const privateRoutes = [
 
 // Register before Nest initializes its general-purpose body parsers.
 export function limitIntegrationRequests(app: INestApplication) {
-  const parse = urlencoded({
+  const parseForm = urlencoded({
     extended: false,
     limit: '4kb',
     parameterLimit: 12,
     inflate: false,
   });
+  const parseJson = json({ limit: '24kb', strict: true, inflate: false });
   app.use(privateRoutes, (req: Request, res: Response, next: NextFunction) => {
     privateHeaders(res);
     if (req.originalUrl.length > 2048) {
       res.status(414).json({ error: 'invalid_request' });
       return;
     }
-    if (req.method !== 'POST') {
+    const resource = req.baseUrl.toLowerCase() === '/integrations/v1';
+    if (req.method !== 'POST' && !(resource && req.method === 'PATCH')) {
       next();
       return;
     }
-    if (!req.is('application/x-www-form-urlencoded')) {
+    if (
+      !req.is(
+        resource ? 'application/json' : 'application/x-www-form-urlencoded',
+      )
+    ) {
       res.status(415).json({ error: 'invalid_request' });
       return;
     }
-    parse(req, res, (error?: { status?: number }) => {
-      if (error) {
-        res
-          .status(error.status === 413 ? 413 : 400)
-          .json({ error: 'invalid_request' });
-        return;
-      }
-      next();
-    });
+    (resource ? parseJson : parseForm)(
+      req,
+      res,
+      (error?: { status?: number }) => {
+        if (error) {
+          res
+            .status(
+              error.status === 413 || error.status === 415 ? error.status : 400,
+            )
+            .json({ error: 'invalid_request' });
+          return;
+        }
+        if (
+          resource &&
+          (!req.body || typeof req.body !== 'object' || Array.isArray(req.body))
+        ) {
+          res.status(400).json({ error: 'invalid_request' });
+          return;
+        }
+        next();
+      },
+    );
   });
 }
 

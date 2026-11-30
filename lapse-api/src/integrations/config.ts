@@ -8,7 +8,23 @@ import type { Request, Response } from 'express';
 import { isIP } from 'node:net';
 
 export const AUDIENCE = 'urn:lapse:integrations:v1';
-export const SCOPE = 'items:read';
+export const SCOPES = [
+  'items:read',
+  'items:create',
+  'items:update',
+  'items:delete',
+] as const;
+export type ItemScope = (typeof SCOPES)[number];
+export function itemScopes(value: unknown): ItemScope[] | null {
+  if (typeof value !== 'string' || value.length > 128) return null;
+  const parts = value.split(' ');
+  const normalized = SCOPES.filter((scope) => parts.includes(scope));
+  return normalized.length === parts.length ? normalized : null;
+}
+export function permits(allowed: string, requested: ItemScope[]) {
+  const available = itemScopes(allowed);
+  return !!available && requested.every((scope) => available.includes(scope));
+}
 export const ACCESS_SECONDS = 600;
 export const day = 86_400_000;
 export const opaque = /^[A-Za-z0-9_-]{43}$/;

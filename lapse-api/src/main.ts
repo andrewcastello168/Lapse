@@ -1,14 +1,15 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { ValidationPipe } from '@nestjs/common';
-import { limitIntegrationRequests } from './integrations/http.js';
 import { DatabaseExceptionFilter } from './database/database-exception.filter.js';
+import { limitIntegrationRequests } from './integrations/http.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });
   limitIntegrationRequests(app);
+
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
@@ -16,13 +17,22 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
+
   app.useGlobalFilters(new DatabaseExceptionFilter());
-  if (process.env.CORS_ORIGINS)
-    app.enableCors({
-      origin: process.env.CORS_ORIGINS.split(','),
-      allowedHeaders: ['Authorization', 'Content-Type', 'X-Timezone'],
-    });
-  await app.listen(process.env.PORT ?? 3000);
+
+  app.enableCors({
+    origin: '*',
+    allowedHeaders: [
+      'Authorization',
+      'Content-Type',
+      'X-Timezone',
+      'Idempotency-Key',
+      'If-Match',
+    ],
+    exposedHeaders: ['ETag', 'Location', 'Idempotency-Replayed', 'Retry-After'],
+  });
+
+  await app.listen(process.env.PORT ?? 3000, '0.0.0.0');
 }
 
 await bootstrap();

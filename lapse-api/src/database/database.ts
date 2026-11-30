@@ -21,8 +21,8 @@ export const databaseProvider: Provider = {
         password: process.env.DB_PASSWORD,
       },
       pool: {
-        min: 2,
-        max: 10,
+        min: process.env.VERCEL === '1' ? 0 : 2,
+        max: process.env.VERCEL === '1' ? 4 : 10,
       },
     });
 

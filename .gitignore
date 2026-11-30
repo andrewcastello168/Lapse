@@ -3,6 +3,7 @@ lapse-master-items-ready.zip
 lapse-assets
 docs/*
 !docs/JARVIS_INTEGRATION.md
+!docs/lapse-integration.openapi.json
 BACKEND_DOCUMENTATION.md
 AGENTS.md
 # Private Firebase server credentials never belong in Git

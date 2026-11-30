@@ -20,8 +20,10 @@ import {
   httpsUrl,
   integrationPeer,
   opaque,
+  itemScopes,
+  permits,
   privateHeaders,
-  SCOPE,
+  type ItemScope,
   uuid,
 } from './config.js';
 import {
@@ -38,6 +40,7 @@ type RequestGrant = {
   state: string;
   challenge: string;
   revision: string;
+  scope: string;
 };
 type Interaction = {
   id: string;
@@ -48,7 +51,21 @@ type Interaction = {
   account_version: number | null;
   expires_at: Date;
 };
-type ListedGrant = { id: string; name: string; created_at: Date };
+type ListedGrant = {
+  id: string;
+  name: string;
+  created_at: Date;
+  scope: string;
+  resource_version: number;
+};
+const scopeDescriptions: Record<ItemScope, string> = {
+  'items:read':
+    'Read expirations and events, including schedules, notes, locations, meeting links and notification messages.',
+  'items:create': 'Create expirations and events, including their reminders.',
+  'items:update':
+    'Edit or renew owned items and change recurrence, notes, reminders and notification messages.',
+  'items:delete': 'Delete owned items and cancel their future reminders.',
+};
 const cookieName = '__Host-lapse-integration';
 const cookieOptions = {
   secure: true,
@@ -193,7 +210,9 @@ export class IntegrationBrowser {
 
   private async registered(
     db: Knex,
-    authorization: Omit<RequestGrant, 'revision'> & { revision?: string },
+    authorization: Pick<RequestGrant, 'client' | 'redirect'> & {
+      revision?: string;
+    },
     lock = false,
   ) {
     const client = await this.oauth.client(db, authorization.client, lock);
@@ -210,7 +229,7 @@ export class IntegrationBrowser {
   async authorize(@Req() req: Request, @Res() res: Response) {
     this.secure(req, res);
     const peer = integrationPeer(req, this.oauth.settings);
-    await this.oauth.rate('browser:' + peer, 30);
+    await this.oauth.rate(res, 'browser:' + peer, 30);
     if (req.originalUrl.length > 2048) throw browserError();
     const query = strings(req.query, [
       'client_id',
@@ -253,7 +272,9 @@ export class IntegrationBrowser {
     };
     const client = await this.registered(this.db, authorization);
     if (response_type !== 'code') throw oauthError('unsupported_response_type');
-    if (scope !== SCOPE) throw oauthError('invalid_scope');
+    const requested = itemScopes(scope);
+    if (!requested || !permits(client.allowed_scope, requested))
+      throw oauthError('invalid_scope');
     if (resource !== undefined && resource !== AUDIENCE)
       throw oauthError('invalid_target');
     this.loginPage(
@@ -262,6 +283,7 @@ export class IntegrationBrowser {
       await this.start(res, 'authorize', {
         ...authorization,
         revision: client.revision,
+        scope: requested.join(' '),
       }),
       client.name,
     );
@@ -286,16 +308,21 @@ export class IntegrationBrowser {
     )
       throw browserError();
     const peer = integrationPeer(req, this.oauth.settings);
-    await this.oauth.rate('browser-login:' + peer, 15, 900);
-    await this.oauth.rate('browser-account:' + email, 5, 900);
+    await this.oauth.rate(res, 'browser-login:' + peer, 15, 900);
+    await this.oauth.rate(res, 'browser-account:' + email, 5, 900);
     let client: ClientRow | undefined;
+    let requested: ItemScope[] | null = null;
     const rotated = secret();
     try {
       await this.db.transaction(async (tx) => {
         const flow = await this.inspect(tx, cookie, purpose, true);
         if (!flow || flow.user_id) throw browserError();
-        if (flow.authorization)
+        if (flow.authorization) {
           client = await this.registered(tx, flow.authorization, true);
+          requested = itemScopes(flow.authorization.scope);
+          if (!requested || !permits(client.allowed_scope, requested))
+            throw browserError();
+        }
         const user = await this.auth.verifyCredentials(
           { email, password: body.password },
           tx,
@@ -319,14 +346,15 @@ export class IntegrationBrowser {
       res.redirect(303, '/account/connections');
       return;
     }
-    if (!client) throw browserError();
+    if (!client || !requested) throw browserError();
+    const scopes: ItemScope[] = requested;
     render(
       res,
       `Allow ${client.name} to connect?`,
-      `<p>${escape(client.name)} is requesting read access to your Lapse expiration records.</p>
-      <article><h2>Read expirations</h2><p>Item names, categories and renewal dates. You can revoke this connection in Connected applications.</p></article>
+      `<p>${escape(client.name)} is requesting access to your Lapse items.</p>
+      <article><ul>${scopes.map((scope) => `<li>${scopeDescriptions[scope]}</li>`).join('')}</ul><p>You can revoke this connection in Connected applications.</p></article>
       <form method="post" action="/oauth/authorize/decision">${hidden('csrf', this.oauth.csrf(rotated))}
-      <div class="actions"><button name="decision" value="allow">Allow read access</button>
+      <div class="actions"><button name="decision" value="allow">${scopes.length === 1 && scopes[0] === 'items:read' ? 'Allow read access' : 'Allow requested access'}</button>
       <button class="quiet" name="decision" value="deny">Deny access</button></div></form>`,
     );
   }
@@ -345,6 +373,9 @@ export class IntegrationBrowser {
       if (!flow?.user_id || !flow.authorization) throw browserError();
       const target = flow.authorization;
       const client = await this.registered(tx, target, true);
+      const requested = itemScopes(target.scope);
+      if (!requested || !permits(client.allowed_scope, requested))
+        throw browserError();
       const owner = await this.oauth.account(tx, flow.user_id, true);
       if (!owner || owner.token_version !== flow.account_version)
         throw browserError();
@@ -361,7 +392,8 @@ export class IntegrationBrowser {
           redirect_uri: client.redirect_uri,
           client_revision: client.revision,
           challenge: target.challenge,
-          scope: SCOPE,
+          scope: requested.join(' '),
+          resource_version: 2,
           expires_at: new Date(Date.now() + 90_000),
         });
         redirect.searchParams.set('code', code);
@@ -392,7 +424,7 @@ export class IntegrationBrowser {
       : undefined;
     if (!owner || owner.token_version !== flow?.account_version) {
       const peer = integrationPeer(req, this.oauth.settings);
-      await this.oauth.rate('browser-manage:' + peer, 30);
+      await this.oauth.rate(res, 'browser-manage:' + peer, 30);
       this.loginPage(res, 'manage', await this.start(res, 'manage'));
       return;
     }
@@ -413,13 +445,15 @@ export class IntegrationBrowser {
       'g.id',
       'c.name',
       'g.created_at',
+      'g.scope',
+      'g.resource_version',
     );
     const rows = grants
       .slice(0, pageSize)
       .map(
         (
           row,
-        ) => `<article><h2>${escape(row.name)}</h2><small>Read expirations · Connected ${row.created_at.toISOString().slice(0, 10)}</small>
+        ) => `<article><h2>${escape(row.name)}</h2><small>${row.resource_version === 1 ? 'Read expirations' : escape(row.scope)} · Connected ${row.created_at.toISOString().slice(0, 10)}</small>
       <form method="post" action="/account/connections/revoke">${hidden('csrf', this.oauth.csrf(cookie))}${hidden('grant', row.id)}
       <button class="quiet" aria-label="Revoke ${escape(row.name)}">Revoke access</button></form></article>`,
       )
@@ -428,7 +462,7 @@ export class IntegrationBrowser {
     render(
       res,
       'Connected applications',
-      `<p>Review the applications that can read your Lapse expiration records.</p>
+      `<p>Review the permissions you granted to applications connected to Lapse.</p>
       ${rows || '<p>No connected applications.</p>'}
       ${next ? `<p><a href="/account/connections?cursor=${escape(next)}">More connected applications</a></p>` : ''}`,
     );

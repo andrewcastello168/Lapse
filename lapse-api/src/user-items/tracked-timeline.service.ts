@@ -12,9 +12,9 @@ import {
   QueryTimelineDto,
   ReminderQueryDto,
 } from '../timeline/query-timeline.dto.js';
-import { addDays, eventsFor, todayInZone } from '../expiration/calendar.js';
+import { eventsFor } from '../expiration/calendar.js';
 import {
-  eventOccurrences,
+  eventTimeline,
   validateEventOffsets,
   type EventOffset,
 } from '../expiration/events.js';
@@ -70,19 +70,11 @@ export class TrackedTimelineService {
         continue;
       }
       // Expand only this requested window; translate to the viewer's date afterwards.
-      for (const e of eventOccurrences(
-        this.items.asEvent(row),
-        addDays(from, -2),
-        addDays(to, 2),
-      )) {
-        const date = todayInZone(zone, new Date(e.startsAt));
-        const end = todayInZone(
-          zone,
-          new Date(Date.parse(e.endsAt ?? e.startsAt) - (e.endsAt ? 1 : 0)),
-        );
-        const displayDate = row.event!.all_day ? e.startDate : date;
-        const displayEnd = row.event!.all_day ? e.endDate : end;
-        if (displayDate > to || displayEnd < from) continue;
+      for (const {
+        event: e,
+        date: displayDate,
+        end: displayEnd,
+      } of eventTimeline(this.items.asEvent(row), from, to, zone)) {
         data.push({
           userItemId: row.id,
           masterItemId: row.mi_id,

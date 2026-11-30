@@ -93,34 +93,40 @@ export class NotificationsService {
     userId: string,
     itemId: string,
     value?: ItemNotificationDto,
+    database = this.db,
   ) {
-    if (
-      !(await this.db('user_items')
-        .where({ id: itemId, user_id: userId, item_kind: 'EXPIRATION' })
-        .first())
-    )
-      throw new NotFoundException('Item not found');
-    if (value) {
-      if (value.mode === 'OVERRIDE' && !value.offsets.length)
-        throw new BadRequestException('Select a reminder offset');
-      await this.db('notification_item_preferences')
-        .insert({
-          user_id: userId,
-          item_id: itemId,
-          mode: value.mode,
-          offsets: JSON.stringify(value.offsets),
-        })
-        .onConflict('item_id')
-        .merge();
-      await this.db('notification_preferences')
-        .where('user_id', userId)
-        .update({ next_check_at: this.db.fn.now(), item_cursor: null });
-    }
-    return (
-      (await this.db('notification_item_preferences')
-        .where({ user_id: userId, item_id: itemId })
-        .first()) ?? { mode: 'INHERIT', offsets: [] }
-    );
+    const preferences = async (db: Knex) => {
+      const owner = db('user_items').where({
+        id: itemId,
+        user_id: userId,
+        item_kind: 'EXPIRATION',
+      });
+      if (value) owner.forUpdate();
+      if (!(await owner.first('id')))
+        throw new NotFoundException('Item not found');
+      if (value) {
+        if (value.mode === 'OVERRIDE' && !value.offsets.length)
+          throw new BadRequestException('Select a reminder offset');
+        await db('notification_item_preferences')
+          .insert({
+            user_id: userId,
+            item_id: itemId,
+            mode: value.mode,
+            offsets: JSON.stringify(value.offsets),
+          })
+          .onConflict('item_id')
+          .merge();
+        await db('notification_preferences')
+          .where('user_id', userId)
+          .update({ next_check_at: db.fn.now(), item_cursor: null });
+      }
+      return (
+        (await db('notification_item_preferences')
+          .where({ user_id: userId, item_id: itemId })
+          .first()) ?? { mode: 'INHERIT', offsets: [] }
+      );
+    };
+    return value ? database.transaction(preferences) : preferences(database);
   }
   async inbox(userId: string) {
     const data = await this.db('notification_inbox')

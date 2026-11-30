@@ -21,6 +21,7 @@ import { DatabaseExceptionFilter } from '../src/database/database-exception.filt
 import {
   integrationConfig,
   AUDIENCE,
+  SCOPES,
   hash,
 } from '../src/integrations/config.js';
 import { limitIntegrationRequests } from '../src/integrations/http.js';
@@ -104,8 +105,6 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
         })
         .onConflict('id')
         .merge();
-      // Fixture-only reset keeps repeated local test runs independent.
-      await db('lapse_integration_rate_limits').delete();
       const module = await Test.createTestingModule({
         imports: [AuthModule, IntegrationModule, UserItemsModule],
       })
@@ -137,6 +136,14 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       await app?.close();
       await db?.destroy();
       if (directory) rmSync(directory, { recursive: true, force: true });
+    });
+
+    beforeEach(async () => {
+      // Every HTTPS test shares the loopback source address.
+      await db('lapse_integration_rate_limits').delete();
+      await db('lapse_integration_clients')
+        .where({ id: client })
+        .update({ allowed_scope: 'items:read' });
     });
 
     const api = () => request(config.issuer);
@@ -220,6 +227,24 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
           .get('/integrations/v1/' + path)
           .set('Authorization', 'Bearer ' + token),
       );
+    const write = (
+      method: 'post' | 'patch' | 'delete',
+      path: string,
+      token: string,
+      body?: object,
+      {
+        key = randomUUID() as string,
+        version,
+      }: { key?: string; version?: string } = {},
+    ) => {
+      const call = tls(api()[method]('/integrations/v1/' + path)).set(
+        'Authorization',
+        'Bearer ' + token,
+      );
+      if (key) call.set('Idempotency-Key', key);
+      if (version) call.set('If-Match', version);
+      return body === undefined ? call : call.send(body);
+    };
 
     async function account() {
       const email = randomUUID() + '@example.test';
@@ -236,8 +261,12 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       return { id: user.id as string, email };
     }
 
-    async function consent(email: string, decision = 'allow') {
-      const login = await requestGrant().expect(200);
+    async function consent(
+      email: string,
+      decision = 'allow',
+      scope = 'items:read',
+    ) {
+      const login = await requestGrant({ scope }).expect(200);
       expect(login.headers['content-security-policy']).toContain(
         "frame-ancestors 'none'",
       );
@@ -247,7 +276,9 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
         formCookie(login),
         { email, password, csrf: csrf(login) },
       ).expect(200);
-      expect(signIn.text).toContain('Allow read access');
+      expect(signIn.text).toContain(
+        scope === 'items:read' ? 'Allow read access' : 'Allow requested access',
+      );
       expect(formCookie(signIn)).not.toBe(formCookie(login));
       const result = await browserPost(
         '/oauth/authorize/decision',
@@ -262,15 +293,17 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       return redirect;
     }
 
-    async function link(email: string) {
-      const code = (await consent(email)).searchParams.get('code');
+    async function link(email: string, scope = 'items:read') {
+      const code = (await consent(email, 'allow', scope)).searchParams.get(
+        'code',
+      );
       if (!code) throw new Error('Missing synthetic authorization code');
       const response = await exchange(code).expect(200);
       expect(response.headers['cache-control']).toBe('no-store');
       expect(response.body).toMatchObject({
         expires_in: 600,
         token_type: 'Bearer',
-        scope: 'items:read',
+        scope,
       });
       return {
         code,
@@ -331,6 +364,7 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
         issuer: config.issuer,
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['client_secret_basic'],
+        scopes_supported: [...SCOPES],
       });
       const keys = await tls(api().get('/.well-known/jwks.json')).expect(200);
       expect(keys.body.keys[0]).toMatchObject({
@@ -630,7 +664,19 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
           expiry_date: '2032-07-01',
         })),
       );
-      const { access } = await link(user.email);
+      const { access, refresh: oldRefresh } = await link(user.email);
+      await db('lapse_integration_grants')
+        .where({ user_id: user.id })
+        .update({ resource_version: 1 });
+      await db('lapse_integration_refresh')
+        .where({ digest: hash(oldRefresh) })
+        .update({ scope: null });
+      const legacyRotation = await refresh(oldRefresh).expect(200);
+      expect(legacyRotation.body.scope).toBe('items:read');
+      await resource(
+        'items/' + createdEvent.body.id,
+        legacyRotation.body.access_token,
+      ).expect(404);
       await resource('items/' + other.id, access).expect(404);
       await resource('items/' + createdEvent.body.id, access).expect(404);
       await resource('items?categoryId=' + events.id, access).expect(200, {
@@ -708,7 +754,7 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       ]);
       await tls(
         api().post('/integrations/v1/items').type('form').send({}),
-      ).expect(404);
+      ).expect(415);
     });
 
     it('revokes user grants without revoking ordinary sessions, preserves subject on relink, and rechecks account state', async () => {
@@ -773,6 +819,369 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       await revoke(other.refresh).expect(200);
       await revoke(other.refresh).expect(200);
       await resource('identity', other.access).expect(401);
+    });
+
+    it('creates, reads, updates, renews and deletes both item kinds with existing scheduling and idempotency', async () => {
+      await db('lapse_integration_clients')
+        .where({ id: client })
+        .update({ allowed_scope: SCOPES.join(' ') });
+      const owner = await account();
+      const { access } = await link(owner.email, SCOPES.join(' '));
+      const category = async (kind: string) =>
+        (
+          await db('master_category_item_types')
+            .where({ item_kind: kind, is_active: true })
+            .orderBy('mc_id')
+            .first('mc_id')
+        ).mc_id as number;
+      const exp = {
+        itemKind: 'EXPIRATION',
+        itemName: 'Passport renewal',
+        mcId: await category('EXPIRATION'),
+        expiryType: 'RECURRING',
+        expiryDate: '2032-02-29',
+        renewalMode: 'MANUAL',
+        recurrenceYears: 1,
+        notes: 'Bring the old passport',
+        notificationMessage: 'Renew the passport',
+        reminderTimes: [7, 1],
+      };
+      const event = {
+        itemKind: 'EVENT',
+        itemName: 'Weekly appointment',
+        mcId: await category('EVENT'),
+        repeatMode: 'RECURRING',
+        recurrenceDays: 7,
+        notes: 'Bring the records',
+        notificationMessage: 'Leave for the appointment',
+        reminderTimes: [15, 60],
+        event: {
+          startDate: '2032-02-29',
+          startTime: '21:05',
+          allDay: false,
+          timezone: 'Asia/Bangkok',
+          location: 'Clinic',
+        },
+      };
+      const key = randomUUID();
+      const [created, repeated] = await Promise.all([
+        write('post', 'items', access, exp, { key }).expect(201),
+        write('post', 'items', access, exp, { key }).expect(201),
+      ]);
+      expect(created.body).toEqual(repeated.body);
+      expect(
+        [
+          created.headers['idempotency-replayed'],
+          repeated.headers['idempotency-replayed'],
+        ].filter(Boolean),
+      ).toEqual(['true']);
+      await write(
+        'post',
+        'items',
+        access,
+        { ...exp, itemName: 'Different' },
+        { key },
+      ).expect(409);
+      expect(await db('user_items').where({ user_id: owner.id })).toHaveLength(
+        1,
+      );
+      expect(
+        await db('lapse_integration_audit').where({
+          user_id: owner.id,
+          item_id: created.body.id,
+          event: 'item_created',
+        }),
+      ).toHaveLength(1);
+
+      const added = await write('post', 'items', access, event).expect(201);
+      expect(added.headers.location).toBe(
+        '/integrations/v1/items/' + added.body.id,
+      );
+      const eventPath = 'items/' + added.body.id;
+      const expPath = 'items/' + created.body.id;
+      const detail = await resource(eventPath, access).expect(200);
+      expect(detail.body).toMatchObject({
+        itemKind: 'EVENT',
+        repeatMode: 'RECURRING',
+        recurrenceDays: 7,
+        notes: event.notes,
+        notificationMessage: event.notificationMessage,
+        reminderTimes: [15, 60],
+        event: {
+          startTime: '21:05',
+          timezone: 'Asia/Bangkok',
+          location: 'Clinic',
+        },
+      });
+      expect(detail.headers.etag).toBe(added.headers.etag);
+      const expiry = await resource(expPath, access).expect(200);
+      expect(expiry.body).toMatchObject({
+        itemKind: 'EXPIRATION',
+        expiryDate: exp.expiryDate,
+        notes: exp.notes,
+        reminderTimes: [1, 7],
+      });
+      const list = await resource(
+        'items?from=2032-02-29&to=2032-02-29&timezone=Asia%2FBangkok',
+        access,
+      ).expect(200);
+      expect(list.body.items).toHaveLength(2);
+      const dates = await resource(
+        'items?kind=EVENT&from=2032-03-07&to=2032-03-07',
+        access,
+      ).expect(200);
+      expect(dates.body.items.map((item: { id: string }) => item.id)).toEqual([
+        added.body.id,
+      ]);
+      const catalogs = await resource('master-items?kind=EVENT', access).expect(
+        200,
+      );
+      expect(catalogs.body.items).not.toHaveLength(0);
+
+      const eventUpdate = await write(
+        'patch',
+        eventPath,
+        access,
+        {
+          notes: 'Arrive early',
+          notificationMessage: 'Time to go',
+          reminderTimes: [5],
+        },
+        { version: detail.headers.etag },
+      ).expect(200);
+      await write(
+        'patch',
+        eventPath,
+        access,
+        { notes: 'Stale' },
+        { version: detail.headers.etag },
+      ).expect(412);
+      await write('patch', eventPath, access, {
+        notes: 'Missing version',
+      }).expect(428);
+      expect(
+        (await resource(eventPath, access).expect(200)).body,
+      ).toMatchObject({
+        notes: 'Arrive early',
+        notificationMessage: 'Time to go',
+        reminderTimes: [5],
+      });
+      const eventPrefs = await db('notification_item_preferences')
+        .where({ item_id: added.body.id })
+        .first();
+      expect(eventPrefs).toMatchObject({
+        mode: 'OVERRIDE',
+        event_offsets: [{ unit: 'MINUTE', value: 5 }],
+        next_due_at: expect.any(Date),
+      });
+      await write(
+        'patch',
+        expPath,
+        access,
+        { notes: 'This partial update must roll back', reminderTimes: [366] },
+        { version: expiry.headers.etag },
+      ).expect(400);
+      const afterRollback = await resource(expPath, access).expect(200);
+      expect(afterRollback.body.notes).toBe(exp.notes);
+      expect(afterRollback.headers.etag).toBe(expiry.headers.etag);
+      const expiryUpdate = await write(
+        'patch',
+        expPath,
+        access,
+        { reminderTimes: [] },
+        { version: expiry.headers.etag },
+      ).expect(200);
+      expect(
+        (await resource(expPath, access).expect(200)).body.reminderTimes,
+      ).toEqual([]);
+      const renewed = await write(
+        'post',
+        expPath + '/renew',
+        access,
+        {
+          expected_expiry_date: '2032-02-29',
+          new_expiry_date: '2033-02-28',
+        },
+        { version: expiryUpdate.headers.etag },
+      ).expect(200);
+      expect((await resource(expPath, access).expect(200)).body).toMatchObject({
+        expiryDate: '2032-02-29',
+        renewedThrough: '2033-02-28',
+        effectiveExpiryDate: '2033-02-28',
+      });
+      for (const [path, result] of [
+        [eventPath, eventUpdate],
+        [expPath, renewed],
+      ] as const) {
+        const del = { key: randomUUID(), version: result.headers.etag };
+        await write('delete', path, access, undefined, del).expect(204);
+        await write('delete', path, access, undefined, del)
+          .expect(204)
+          .expect('Idempotency-Replayed', 'true');
+        await resource(path, access).expect(404);
+      }
+      expect(
+        await db('notification_item_preferences').where({ user_id: owner.id }),
+      ).toHaveLength(0);
+    });
+
+    it('limits each scope, isolates owners, validates resource JSON and narrows rotated tokens', async () => {
+      await db('lapse_integration_clients')
+        .where({ id: client })
+        .update({ allowed_scope: SCOPES.join(' ') });
+      const owner = await account();
+      const foreign = await account();
+      const read = await link(owner.email);
+      const full = await link(foreign.email, SCOPES.join(' '));
+      const category = await db('master_category_item_types')
+        .where({ item_kind: 'EXPIRATION', is_active: true })
+        .orderBy('mc_id')
+        .first('mc_id');
+      const payload = {
+        itemKind: 'EXPIRATION',
+        itemName: 'Private license',
+        mcId: Number(category.mc_id),
+        expiryType: 'NEVER',
+      };
+      await write('post', 'items', read.access, payload)
+        .expect(403)
+        .expect('WWW-Authenticate', /items:create/u);
+      const created = await write('post', 'items', full.access, payload).expect(
+        201,
+      );
+      const path = 'items/' + created.body.id;
+      await resource(path, read.access).expect(404);
+      const ownerFull = await link(owner.email, SCOPES.join(' '));
+      await write(
+        'patch',
+        path,
+        ownerFull.access,
+        { notes: 'Other owner' },
+        { version: created.headers.etag },
+      ).expect(404);
+      await write('delete', path, ownerFull.access, undefined, {
+        version: created.headers.etag,
+      }).expect(404);
+      await write('post', 'items', full.access, payload, { key: '' }).expect(
+        400,
+      );
+      await write('post', 'items', full.access, {
+        ...payload,
+        userId: owner.id,
+      }).expect(400);
+      await write(
+        'patch',
+        path,
+        full.access,
+        {},
+        { version: created.headers.etag },
+      ).expect(400);
+      await write('post', 'items', full.access, {
+        ...payload,
+        notes: 'x'.repeat(25000),
+      }).expect(413);
+      await tls(
+        basic(api().post('/oauth/token')).send({ grant_type: 'refresh_token' }),
+      ).expect(415);
+
+      const limited = await refresh(full.refresh, {
+        scope: 'items:read',
+      }).expect(200);
+      expect(limited.body.scope).toBe('items:read');
+      await refresh(limited.body.refresh_token, {
+        scope: 'items:delete',
+      }).expect(400, { error: 'invalid_scope' });
+      const rotated = await refresh(limited.body.refresh_token).expect(200);
+      expect(rotated.body.scope).toBe('items:read');
+      await resource(path, rotated.body.access_token).expect(200);
+      await write('delete', path, rotated.body.access_token, undefined, {
+        version: created.headers.etag,
+      }).expect(403);
+      await tls(
+        basic(api().post('/oauth/revoke'))
+          .type('form')
+          .send({ token: rotated.body.refresh_token }),
+      ).expect(200);
+      await write('delete', path, full.access, undefined, {
+        version: created.headers.etag,
+      }).expect(401);
+      const privacy = await db.raw(
+        "select has_table_privilege('service_role', 'lapse_integration_item_requests', 'SELECT') as visible",
+      );
+      expect(privacy.rows[0].visible).toBe(false);
+    });
+
+    it('supports create-only consent, all-day scheduling, and the database-backed write limit', async () => {
+      await db('lapse_integration_clients')
+        .where({ id: client })
+        .update({ allowed_scope: SCOPES.join(' ') });
+      const user = await account();
+      const writeOnly = await link(user.email, 'items:create');
+      const eventCategory = await db('master_category_item_types')
+        .where({ item_kind: 'EVENT', is_active: true })
+        .orderBy('mc_id')
+        .first('mc_id');
+      const event = {
+        itemKind: 'EVENT',
+        itemName: 'All-day appointment',
+        mcId: Number(eventCategory.mc_id),
+        repeatMode: 'ONCE',
+        reminderTimes: [1, 0],
+        event: {
+          allDay: true,
+          startDate: '2032-03-04',
+          endDate: '2032-03-05',
+          reminderTime: '09:30',
+          timezone: 'Asia/Bangkok',
+        },
+      };
+      const key = randomUUID();
+      const created = await write('post', 'items', writeOnly.access, event, {
+        key,
+      }).expect(201);
+      expect(Object.keys(created.body).sort()).toEqual(['id', 'version']);
+      const path = 'items/' + created.body.id;
+      await resource('identity', writeOnly.access).expect(200);
+      await resource(path, writeOnly.access).expect(403);
+      await write(
+        'patch',
+        path,
+        writeOnly.access,
+        { notes: 'Blocked' },
+        { version: created.headers.etag },
+      ).expect(403);
+      expect(
+        await db('notification_item_preferences')
+          .where({ item_id: created.body.id })
+          .first(),
+      ).toMatchObject({
+        event_offsets: [
+          { unit: 'DAY', value: 1 },
+          { unit: 'DAY', value: 0 },
+        ],
+        next_due_at: expect.any(Date),
+      });
+      const subject = (await resource('identity', writeOnly.access).expect(200))
+        .body.subject as string;
+      await db('lapse_integration_rate_limits')
+        .where({ bucket: hash('writes:' + subject) })
+        .update({ hits: 29 });
+      await write('post', 'items', writeOnly.access, event, { key })
+        .expect(201)
+        .expect('Idempotency-Replayed', 'true');
+      await write('post', 'items', writeOnly.access, event)
+        .expect(429, { error: 'slow_down' })
+        .expect('Retry-After', /^[1-9]\d*$/u);
+      expect(await db('user_items').where({ user_id: user.id })).toHaveLength(
+        1,
+      );
+
+      const read = await link(user.email);
+      const detail = await resource(path, read.access).expect(200);
+      expect(detail.body).toMatchObject({
+        event: { allDay: true, reminderTime: '09:30', durationDays: 2 },
+        reminderTimes: [0, 1],
+      });
     });
   },
 );

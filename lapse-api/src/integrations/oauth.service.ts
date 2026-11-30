@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import OAuth2Server from '@node-oauth/oauth2-server';
+import type { Response } from 'express';
 import type { Knex } from 'knex';
 import { DATABASE } from '../database/database.js';
 import {
@@ -21,8 +22,10 @@ import {
   day,
   hash,
   opaque,
-  SCOPE,
+  itemScopes,
+  permits,
   uuid,
+  type ItemScope,
   type IntegrationConfig,
 } from './config.js';
 
@@ -35,6 +38,7 @@ export type ClientRow = {
   revision: string;
   active: boolean;
   secret_digest: string;
+  allowed_scope: string;
 };
 export type Account = {
   id: string;
@@ -47,6 +51,7 @@ type Grant = {
   client_id: string;
   subject_id: string;
   scope: string;
+  resource_version: number;
   account_version: number;
   expires_at: Date;
   revoked_at: Date | null;
@@ -60,6 +65,7 @@ type CodeRow = {
   challenge: string;
   client_revision: string;
   scope: string;
+  resource_version: number;
   expires_at: Date;
   used_at: Date | null;
   issued_grant_id: string | null;
@@ -94,6 +100,8 @@ export type Identity = {
   userId: string;
   clientId: string;
   timezone: string | null;
+  scopes: ItemScope[];
+  resourceVersion: number;
 };
 type ExchangeUser = { account: Account; code?: CodeRow; refresh?: RefreshRow };
 const grants = ['authorization_code', 'refresh_token'];
@@ -153,26 +161,40 @@ export class IntegrationOAuth {
     return query.first('id', 'token_version', 'timezone');
   }
 
-  async rate(bucket: string, limit: number, seconds = 60) {
-    const answer = await this.db.raw<{ rows: { hits: number }[] }>(
+  async rate(response: Response, bucket: string, limit: number, seconds = 60) {
+    const answer = await this.db.raw<{
+      rows: { hits: number; retry_after: number }[];
+    }>(
       `
       insert into lapse_integration_rate_limits(bucket,hits,expires_at)
       values (?,1,now()+?*interval '1 second')
       on conflict(bucket) do update set hits=case when lapse_integration_rate_limits.expires_at<=now() then 1
       else least(lapse_integration_rate_limits.hits+1,10000) end,
       expires_at=case when lapse_integration_rate_limits.expires_at<=now() then excluded.expires_at
-      else lapse_integration_rate_limits.expires_at end returning hits
+      else lapse_integration_rate_limits.expires_at end
+      returning hits, greatest(1, ceil(extract(epoch from expires_at - now())))::integer as retry_after
     `,
       [hash(bucket), seconds],
     );
-    if (Number(answer.rows[0].hits) > limit) throw oauthError('slow_down', 429);
+    const { hits, retry_after } = answer.rows[0];
+    if (hits > limit) {
+      response.set('Retry-After', String(retry_after));
+      throw oauthError('slow_down', 429);
+    }
   }
 
-  audit(db: Knex, user: string, client: string, event: string) {
+  audit(
+    db: Knex,
+    user: string,
+    client: string,
+    event: string,
+    itemId?: string,
+  ) {
     return db('lapse_integration_audit').insert({
       user_id: user,
       client_id: client,
       event,
+      ...(itemId ? { item_id: itemId } : {}),
     });
   }
 
@@ -206,7 +228,7 @@ export class IntegrationOAuth {
         'g.user_id',
         'g.client_id',
         'g.account_version',
-        'g.scope',
+        db.raw('coalesce(r.scope, g.scope) as scope'),
         { family_revoked: 'f.revoked_at', grant_revoked: 'g.revoked_at' },
       );
   }
@@ -227,13 +249,15 @@ export class IntegrationOAuth {
       .where({ digest, client_id: client.id })
       .forUpdate()
       .first();
+    const scopes = itemScopes(row?.scope);
     if (
       !account ||
       !row ||
       row.account_version !== account.token_version ||
       row.redirect_uri !== client.redirect_uri ||
       row.client_revision !== client.revision ||
-      row.scope !== SCOPE
+      !scopes ||
+      !permits(client.allowed_scope, scopes)
     )
       return;
     if (row.used_at) {
@@ -251,7 +275,7 @@ export class IntegrationOAuth {
       codeChallengeMethod: 'S256',
       expiresAt: row.expires_at,
       redirectUri: row.redirect_uri,
-      scope: [SCOPE],
+      scope: scopes,
     };
   }
 
@@ -262,18 +286,26 @@ export class IntegrationOAuth {
     if (!prior || prior.client_id !== client.id) return;
     const account = await this.account(db, prior.user_id, true);
     const row = await this.refreshRow(db, digest);
+    const scopes = itemScopes(row?.scope);
     if (
       !account ||
       !row ||
       row.grant_revoked ||
       row.family_revoked ||
       row.account_version !== account.token_version ||
-      row.scope !== SCOPE ||
+      !scopes ||
+      !permits(client.allowed_scope, scopes) ||
       +row.expires_at <= Date.now()
     )
       return;
     const grant = await this.grantById(db, row.grant_id);
-    if (!grant || +grant.expires_at <= Date.now() || grant.revoked_at) return;
+    if (
+      !grant ||
+      !permits(grant.scope, scopes) ||
+      +grant.expires_at <= Date.now() ||
+      grant.revoked_at
+    )
+      return;
     if (row.used_at) {
       await this.revokeGrant(db, grant, 'refresh_reuse');
       return;
@@ -283,7 +315,7 @@ export class IntegrationOAuth {
       client: wrappedClient(client),
       refreshToken: token,
       refreshTokenExpiresAt: row.expires_at,
-      scope: [SCOPE],
+      scope: scopes,
     };
   }
 
@@ -294,6 +326,9 @@ export class IntegrationOAuth {
     auth: ExchangeUser,
   ) {
     const { account, code, refresh } = auth;
+    const scopes = itemScopes(token.scope?.join(' '));
+    if (!scopes) throw new Error('Invalid granted OAuth scopes');
+    const scope = scopes.join(' ');
     let grant: Grant;
     let family: { id: string; expires_at: Date };
     if (code) {
@@ -317,7 +352,8 @@ export class IntegrationOAuth {
           ...subjectQuery,
           subject_id: subject.id,
           account_version: account.token_version,
-          scope: SCOPE,
+          scope,
+          resource_version: code.resource_version,
           expires_at: expiry,
         })
         .returning('*');
@@ -342,6 +378,7 @@ export class IntegrationOAuth {
     await db('lapse_integration_refresh').insert({
       digest: hash(refreshToken),
       family_id: family.id,
+      scope,
     });
     const { issuer, kid, signingKey } = this.settings;
     const accessToken = await this.jwt.signAsync(
@@ -349,7 +386,7 @@ export class IntegrationOAuth {
         client_id: client.id,
         grant_id: grant.id,
         family_id: family.id,
-        scope: SCOPE,
+        scope,
       },
       {
         issuer,
@@ -367,7 +404,7 @@ export class IntegrationOAuth {
       accessToken,
       refreshToken,
       refreshTokenExpiresAt: family.expires_at,
-      scope: [SCOPE],
+      scope: scopes,
       client,
       user: { id: grant.subject_id },
     };
@@ -400,10 +437,14 @@ export class IntegrationOAuth {
             .whereNull('used_at')
             .update({ used_at: new Date() })),
         generateRefreshToken: () => Promise.resolve(secret()),
-        validateScope: (_user, _client, requested) =>
-          Promise.resolve(
-            requested?.length === 1 && requested[0] === SCOPE ? [SCOPE] : false,
-          ),
+        validateScope: (_user, _client, requested) => {
+          const scopes = itemScopes(requested?.join(' '));
+          return Promise.resolve(
+            scopes && accepted && permits(accepted.allowed_scope, scopes)
+              ? scopes
+              : false,
+          );
+        },
         saveToken: async (token, client, user) =>
           this.rotate(tx, token, client, user as ExchangeUser),
         getAccessToken: () => Promise.resolve(false),
@@ -431,7 +472,7 @@ export class IntegrationOAuth {
           refresh_token: result.refreshToken,
           token_type: 'Bearer',
           expires_in: ACCESS_SECONDS,
-          scope: SCOPE,
+          scope: result.scope?.join(' '),
         };
       } catch (error) {
         // Commit deliberate replay revocation and PKCE consumption. Roll back storage/signing errors.
@@ -478,7 +519,7 @@ export class IntegrationOAuth {
         ) ||
         typeof payload.client_id !== 'string' ||
         !clientId.test(payload.client_id) ||
-        payload.scope !== SCOPE ||
+        !itemScopes(payload.scope) ||
         !Number.isInteger(payload.iat) ||
         !Number.isInteger(payload.exp) ||
         payload.exp - payload.iat > ACCESS_SECONDS ||
@@ -492,10 +533,19 @@ export class IntegrationOAuth {
     }
   }
 
-  async identity(token: string): Promise<Identity | null> {
+  async identity(
+    token: string,
+    db = this.db,
+    lock = false,
+  ): Promise<Identity | null> {
     const claims = await this.verified(token);
     if (!claims) return null;
-    const data = await this.db('lapse_integration_grants as g')
+    if (lock) {
+      if (!(await this.client(db, claims.client_id, true))) return null;
+      const grant = await this.grantById(db, claims.grant_id);
+      if (!grant || !(await this.account(db, grant.user_id, true))) return null;
+    }
+    const data = await db('lapse_integration_grants as g')
       .join('lapse_integration_families as f', 'f.grant_id', 'g.id')
       .join('lapse_integration_clients as c', 'c.id', 'g.client_id')
       .join('master_users as u', 'u.id', 'g.user_id')
@@ -503,7 +553,6 @@ export class IntegrationOAuth {
         'g.id': claims.grant_id,
         'g.subject_id': claims.sub,
         'g.client_id': claims.client_id,
-        'g.scope': SCOPE,
         'f.id': claims.family_id,
         'c.active': true,
         'u.is_active': true,
@@ -511,18 +560,33 @@ export class IntegrationOAuth {
       .whereRaw('g.account_version = u.token_version')
       .whereNull('g.revoked_at')
       .whereNull('f.revoked_at')
-      .where('g.expires_at', '>', this.db.fn.now())
-      .where('f.expires_at', '>', this.db.fn.now())
-      .first<{ user_id: string; timezone: string | null }>(
+      .where('g.expires_at', '>', db.fn.now())
+      .where('f.expires_at', '>', db.fn.now())
+      .first<{
+        user_id: string;
+        timezone: string | null;
+        scope: string;
+        allowed_scope: string;
+        resource_version: number;
+      }>(
         'g.user_id',
         'u.timezone',
+        'g.scope',
+        'c.allowed_scope',
+        'g.resource_version',
       );
-    return data
+    const scopes = itemScopes(claims.scope)!;
+    return data &&
+      claims.exp > Date.now() / 1000 &&
+      permits(data.scope, scopes) &&
+      permits(data.allowed_scope, scopes)
       ? {
           userId: data.user_id,
           subject: claims.sub,
           clientId: claims.client_id,
           timezone: data.timezone,
+          scopes,
+          resourceVersion: data.resource_version,
         }
       : null;
   }

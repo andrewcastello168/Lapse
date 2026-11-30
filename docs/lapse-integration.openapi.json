@@ -1,0 +1,1032 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Lapse OAuth2 Integration API",
+    "version": "1.1.0",
+    "description": "HTTPS contract for delegated third-party access. See JARVIS_INTEGRATION.md for deployment, legacy grants, recurrence and retry rules."
+  },
+  "servers": [
+    {
+      "url": "https://lapse.example.test",
+      "description": "Example issuer. Replace with the approved Lapse HTTPS origin."
+    }
+  ],
+  "paths": {
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "operationId": "getOAuthMetadata",
+        "responses": {
+          "200": {
+            "description": "Authorization server metadata",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Discovery"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"}
+        }
+      }
+    },
+    "/.well-known/jwks.json": {
+      "get": {
+        "operationId": "getJwks",
+        "responses": {
+          "200": {
+            "description": "Current key for access token verification",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Jwks"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"}
+        }
+      }
+    },
+    "/oauth/authorize": {
+      "get": {
+        "operationId": "startAuthorization",
+        "description": "Navigate here in the user browser. After Lapse sign-in and explicit consent, the browser is redirected to the registered URI with code or error, state, and iss.",
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "description": "Authorization code grant",
+            "required": true,
+            "schema": {"const": "code"}
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "description": "Registered client ID",
+            "required": true,
+            "schema": {"type": "string", "maxLength": 80}
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "description": "Exact registered HTTPS callback",
+            "required": true,
+            "schema": {"type": "string", "format": "uri"}
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Permissions requested",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/ScopeString"}
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "One-use callback correlation value",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{22,256}$"}
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "Base64url SHA-256 of the verifier",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "description": "PKCE method",
+            "required": true,
+            "schema": {"const": "S256"}
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "description": "Optional fixed audience",
+            "required": false,
+            "schema": {"const": "urn:lapse:integrations:v1"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lapse-owned HTML sign-in page with the secure OAuth interaction cookie",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "operationId": "exchangeToken",
+        "description": "Authenticate with Basic. Rotate refresh tokens once. Optional refresh scope must be a subset of that token's scope.",
+        "security": [{"ClientBasic": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/x-www-form-urlencoded": {"schema": {"$ref": "#/components/schemas/TokenRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Bearer access token and replacement refresh token",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tokens"}}}
+          },
+          "400": {
+            "description": "Invalid request, grant, scope, or target",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OAuthError"}}}
+          },
+          "401": {
+            "description": "Client authentication failed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OAuthError"}}},
+            "headers": {"WWW-Authenticate": {"schema": {"type": "string"}}}
+          },
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "415": {"$ref": "#/components/responses/ContentType"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/oauth/revoke": {
+      "post": {
+        "operationId": "revokeToken",
+        "description": "Revokes the matching connection and token family. A token from another client behaves as unknown.",
+        "security": [{"ClientBasic": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["token"],
+                "properties": {
+                  "token": {"type": "string", "maxLength": 4096},
+                  "token_type_hint": {"type": "string", "enum": ["access_token", "refresh_token"]}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "Revoked, unknown, or already revoked"},
+          "400": {
+            "description": "Invalid request, grant, scope, or target",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OAuthError"}}}
+          },
+          "401": {
+            "description": "Client authentication failed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OAuthError"}}},
+            "headers": {"WWW-Authenticate": {"schema": {"type": "string"}}}
+          },
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "415": {"$ref": "#/components/responses/ContentType"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/account/connections": {
+      "get": {
+        "operationId": "openConnections",
+        "description": "Lapse-owned account sign-in and connected application management. Interactive browser use.",
+        "responses": {
+          "200": {
+            "description": "Lapse-owned HTML sign-in page with the secure OAuth interaction cookie",
+            "content": {"text/html": {"schema": {"type": "string"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/integrations/v1/identity": {
+      "get": {
+        "operationId": "getIdentity",
+        "summary": "Read the connection's pairwise subject and issuer",
+        "security": [{"LapseOAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Identity"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/integrations/v1/items": {
+      "get": {
+        "operationId": "listItems",
+        "summary": "List owned items by UUID",
+        "security": [{"LapseOAuth": ["items:read"]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Cursor"},
+          {"$ref": "#/components/parameters/Kind"},
+          {"$ref": "#/components/parameters/From"},
+          {"$ref": "#/components/parameters/To"},
+          {"$ref": "#/components/parameters/Category"},
+          {"$ref": "#/components/parameters/Timezone"},
+          {"$ref": "#/components/parameters/TimezoneHeader"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ItemPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "post": {
+        "operationId": "createItem",
+        "summary": "Create an expiration or event",
+        "security": [{"LapseOAuth": ["items:create"]}],
+        "parameters": [{"$ref": "#/components/parameters/Key"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateItem"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "Item created",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteReceipt"}}},
+            "headers": {
+              "ETag": {"schema": {"type": "string"}, "description": "Quoted opaque item version"},
+              "Idempotency-Replayed": {"schema": {"const": "true"}, "description": "Sent when returning a committed receipt"},
+              "Location": {
+                "schema": {"type": "string", "format": "uri-reference"},
+                "description": "Relative detail resource path"
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "415": {"$ref": "#/components/responses/ContentType"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/integrations/v1/items/{id}": {
+      "parameters": [{"$ref": "#/components/parameters/ItemId"}],
+      "get": {
+        "operationId": "getItem",
+        "summary": "Read an owned item",
+        "security": [{"LapseOAuth": ["items:read"]}],
+        "parameters": [{"$ref": "#/components/parameters/Timezone"}, {"$ref": "#/components/parameters/TimezoneHeader"}],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}},
+            "headers": {"ETag": {"schema": {"type": "string"}, "description": "Quoted opaque item version"}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/Missing"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "patch": {
+        "operationId": "updateItem",
+        "summary": "Update an owned item",
+        "security": [{"LapseOAuth": ["items:update"]}],
+        "parameters": [{"$ref": "#/components/parameters/Key"}, {"$ref": "#/components/parameters/IfMatch"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateItem"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Item saved",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteReceipt"}}},
+            "headers": {
+              "ETag": {"schema": {"type": "string"}, "description": "Quoted opaque item version"},
+              "Idempotency-Replayed": {"schema": {"const": "true"}, "description": "Sent when returning a committed receipt"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/Missing"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "412": {"$ref": "#/components/responses/Stale"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "415": {"$ref": "#/components/responses/ContentType"},
+          "428": {"$ref": "#/components/responses/Required"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteItem",
+        "summary": "Delete an owned item",
+        "security": [{"LapseOAuth": ["items:delete"]}],
+        "parameters": [{"$ref": "#/components/parameters/Key"}, {"$ref": "#/components/parameters/IfMatch"}],
+        "responses": {
+          "204": {
+            "description": "Item deleted",
+            "headers": {
+              "Idempotency-Replayed": {"schema": {"const": "true"}, "description": "Sent when returning a committed receipt"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/Missing"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "412": {"$ref": "#/components/responses/Stale"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "428": {"$ref": "#/components/responses/Required"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/integrations/v1/items/{id}/renew": {
+      "parameters": [{"$ref": "#/components/parameters/ItemId"}],
+      "post": {
+        "operationId": "renewItem",
+        "summary": "Confirm a manual or one-time expiration renewal",
+        "security": [{"LapseOAuth": ["items:update"]}],
+        "parameters": [{"$ref": "#/components/parameters/Key"}, {"$ref": "#/components/parameters/IfMatch"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RenewItem"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Item saved",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteReceipt"}}},
+            "headers": {
+              "ETag": {"schema": {"type": "string"}, "description": "Quoted opaque item version"},
+              "Idempotency-Replayed": {"schema": {"const": "true"}, "description": "Sent when returning a committed receipt"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/Missing"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "412": {"$ref": "#/components/responses/Stale"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "415": {"$ref": "#/components/responses/ContentType"},
+          "428": {"$ref": "#/components/responses/Required"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/integrations/v1/categories": {
+      "get": {
+        "operationId": "listCategories",
+        "summary": "List active categories by ID",
+        "security": [{"LapseOAuth": ["items:read"]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Cursor"},
+          {"$ref": "#/components/parameters/Kind"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CategoryPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    },
+    "/integrations/v1/master-items": {
+      "get": {
+        "operationId": "listTemplates",
+        "summary": "List active item templates by ID",
+        "security": [{"LapseOAuth": ["items:read"]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/Limit"},
+          {"$ref": "#/components/parameters/Cursor"},
+          {"$ref": "#/components/parameters/Category"},
+          {"$ref": "#/components/parameters/TemplateKind"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TemplatePage"}}}
+          },
+          "400": {"$ref": "#/components/responses/Invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "414": {"$ref": "#/components/responses/TooLong"},
+          "429": {"$ref": "#/components/responses/Rate"},
+          "500": {"$ref": "#/components/responses/Internal"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ClientBasic": {"type": "http", "scheme": "basic"},
+      "LapseOAuth": {
+        "type": "oauth2",
+        "description": "Confidential client. Authorization Code with S256 PKCE required. Use the issued token as Bearer.",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "/oauth/authorize",
+            "tokenUrl": "/oauth/token",
+            "refreshUrl": "/oauth/token",
+            "scopes": {
+              "items:read": "Read owned items and catalogs",
+              "items:create": "Create expirations and events",
+              "items:update": "Update or renew owned items",
+              "items:delete": "Delete owned items"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "ItemId": {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "Maximum number of records returned",
+        "required": false,
+        "schema": {"type": "integer", "minimum": 1, "maximum": 20, "default": 20}
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "Use the prior nextCursor with identical filters",
+        "required": false,
+        "schema": {"type": "string"}
+      },
+      "From": {
+        "name": "from",
+        "in": "query",
+        "description": "Inclusive start. Requires to. Maximum range of 93 days.",
+        "required": false,
+        "schema": {"type": "string", "format": "date"}
+      },
+      "To": {
+        "name": "to",
+        "in": "query",
+        "description": "Inclusive end. Requires from.",
+        "required": false,
+        "schema": {"type": "string", "format": "date"}
+      },
+      "Timezone": {
+        "name": "timezone",
+        "in": "query",
+        "description": "IANA timezone for range matching and expiration projections. Defaults to the account timezone or UTC.",
+        "required": false,
+        "schema": {"type": "string", "maxLength": 100}
+      },
+      "TimezoneHeader": {
+        "name": "X-Timezone",
+        "in": "header",
+        "required": false,
+        "description": "Alternative to the timezone query parameter. Both must agree if supplied.",
+        "schema": {"type": "string", "maxLength": 100}
+      },
+      "Category": {
+        "name": "categoryId",
+        "in": "query",
+        "description": "Filter by category ID",
+        "required": false,
+        "schema": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+      },
+      "Kind": {
+        "name": "kind",
+        "in": "query",
+        "description": "Defaults to ALL for new grants and EXPIRATION for legacy grants. Legacy grants accept only EXPIRATION.",
+        "required": false,
+        "schema": {"type": "string", "enum": ["ALL", "EXPIRATION", "EVENT"]}
+      },
+      "TemplateKind": {
+        "name": "kind",
+        "in": "query",
+        "description": "Defaults to EXPIRATION. Legacy grants accept only EXPIRATION.",
+        "required": false,
+        "schema": {"type": "string", "enum": ["EXPIRATION", "EVENT"]}
+      },
+      "Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Unique for one action under a Lapse account and OAuth client. Reuse exactly on retries.",
+        "schema": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{8,128}$"}
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "Quoted ETag from a detail or successful write. Wildcards and lists are unsupported.",
+        "schema": {"type": "string", "pattern": "^\"[a-f0-9]{64}\"$"}
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "Invalid parameters, JSON, or schedule",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid, expired, or revoked access token",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string"}}}
+      },
+      "Forbidden": {
+        "description": "Required permission missing",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string"}}}
+      },
+      "Missing": {
+        "description": "Item missing or owned by a different account",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Conflict": {
+        "description": "Idempotency key reused with a different operation, or a domain conflict",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Stale": {
+        "description": "Current item version differs from If-Match",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "TooLarge": {
+        "description": "Request body too large",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "TooLong": {
+        "description": "Request target too long",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "ContentType": {
+        "description": "Unsupported content type, character set, or content encoding",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Required": {
+        "description": "If-Match required",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
+      "Rate": {
+        "description": "Rate limit exceeded",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+        "headers": {"Retry-After": {"schema": {"type": "integer", "minimum": 1}}}
+      },
+      "Internal": {
+        "description": "Unexpected service failure",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      }
+    },
+    "schemas": {
+      "Identity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["subject", "issuer"],
+        "properties": {"subject": {"type": "string", "format": "uuid"}, "issuer": {"type": "string", "format": "uri"}}
+      },
+      "ReminderTimes": {
+        "type": ["array", "null"],
+        "items": {"type": "integer", "minimum": 0, "maximum": 525600},
+        "maxItems": 10,
+        "description": "Null inherits defaults. An empty array disables reminders. An array replaces the offsets. Use minutes for timed events and days (0 to 365) for expirations or all-day events. Event offsets must be unique."
+      },
+      "EventInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["startDate", "allDay", "timezone"],
+        "properties": {
+          "startDate": {"type": "string", "format": "date"},
+          "startTime": {"type": ["string", "null"], "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+          "allDay": {"type": "boolean"},
+          "timezone": {"type": "string", "maxLength": 100},
+          "reminderTime": {"type": ["string", "null"], "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+          "foldPolicy": {"type": "string", "enum": ["EARLIER", "LATER"]},
+          "location": {"type": ["string", "null"], "maxLength": 255},
+          "meetingUrl": {"type": ["string", "null"], "maxLength": 2048},
+          "endDate": {"type": ["string", "null"], "format": "date"},
+          "endTime": {"type": ["string", "null"], "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+        },
+        "description": "Times are wall-clock in the given IANA timezone. Timed events require startTime and either both end fields or neither. All-day endDate is inclusive. Omit event in PATCH to retain all event details. If supplied, send the complete event configuration."
+      },
+      "EventDetails": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "startDate",
+          "startTime",
+          "allDay",
+          "timezone",
+          "reminderTime",
+          "foldPolicy",
+          "location",
+          "meetingUrl",
+          "durationSeconds",
+          "durationDays"
+        ],
+        "properties": {
+          "startDate": {"type": "string", "format": "date"},
+          "startTime": {"type": ["string", "null"], "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+          "allDay": {"type": "boolean"},
+          "timezone": {"type": "string", "maxLength": 100},
+          "reminderTime": {"type": ["string", "null"], "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+          "foldPolicy": {"type": "string", "enum": ["EARLIER", "LATER"]},
+          "location": {"type": ["string", "null"], "maxLength": 255},
+          "meetingUrl": {"type": ["string", "null"], "maxLength": 2048},
+          "durationSeconds": {"type": ["integer", "null"]},
+          "durationDays": {"type": ["integer", "null"]}
+        }
+      },
+      "EventOccurrence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "occurrenceKey", "startDate", "endDate", "startsAt", "endsAt", "status"],
+        "properties": {
+          "index": {"type": "integer", "minimum": 0},
+          "occurrenceKey": {"type": "string"},
+          "startDate": {"type": "string", "format": "date"},
+          "endDate": {"type": "string", "format": "date"},
+          "startsAt": {"type": "string", "format": "date-time"},
+          "endsAt": {"type": ["string", "null"], "format": "date-time"},
+          "status": {"type": "string", "enum": ["UPCOMING", "ONGOING", "ENDED"]}
+        }
+      },
+      "CreateItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["itemKind"],
+        "properties": {
+          "itemKind": {"type": "string", "enum": ["EXPIRATION", "EVENT"]},
+          "miId": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "itemName": {"type": "string", "maxLength": 100},
+          "mcId": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "expiryType": {"type": "string", "enum": ["ONCE", "RECURRING", "NEVER"]},
+          "expiryDate": {"type": "string", "format": "date"},
+          "renewalMode": {"type": "string", "enum": ["AUTOMATIC", "MANUAL"]},
+          "repeatMode": {"type": "string", "enum": ["ONCE", "RECURRING"]},
+          "recurrenceYears": {"type": "integer", "minimum": 0, "maximum": 999},
+          "recurrenceMonths": {"type": "integer", "minimum": 0, "maximum": 999},
+          "recurrenceDays": {"type": "integer", "minimum": 0, "maximum": 999},
+          "event": {"$ref": "#/components/schemas/EventInput"},
+          "notes": {"type": ["string", "null"], "maxLength": 4000},
+          "notificationMessage": {"type": ["string", "null"], "maxLength": 300},
+          "reminderTimes": {"$ref": "#/components/schemas/ReminderTimes"}
+        },
+        "description": "Use miId from the catalog for the chosen kind or supply a custom itemName and mcId. Expirations require expiryType and expiryDate unless NEVER. Events require event and repeatMode. RECURRING needs a nonzero interval."
+      },
+      "UpdateItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "itemName": {"type": "string", "maxLength": 100},
+          "mcId": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "expiryType": {"type": "string", "enum": ["ONCE", "RECURRING", "NEVER"]},
+          "expiryDate": {"type": "string", "format": "date"},
+          "renewalMode": {"type": "string", "enum": ["AUTOMATIC", "MANUAL"]},
+          "repeatMode": {"type": "string", "enum": ["ONCE", "RECURRING"]},
+          "recurrenceYears": {"type": "integer", "minimum": 0, "maximum": 999},
+          "recurrenceMonths": {"type": "integer", "minimum": 0, "maximum": 999},
+          "recurrenceDays": {"type": "integer", "minimum": 0, "maximum": 999},
+          "event": {"$ref": "#/components/schemas/EventInput"},
+          "notes": {"type": ["string", "null"], "maxLength": 4000},
+          "notificationMessage": {"type": ["string", "null"], "maxLength": 300},
+          "reminderTimes": {"$ref": "#/components/schemas/ReminderTimes"},
+          "resetConfirmation": {"type": "boolean"},
+          "expectedRenewedThrough": {"type": "string", "format": "date"}
+        },
+        "minProperties": 1,
+        "description": "Send only fields to change. Kind and template ID are immutable. To change an expiration schedule with a prior manual confirmation, set resetConfirmation=true and include the currently observed expectedRenewedThrough."
+      },
+      "RenewItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected_expiry_date", "new_expiry_date"],
+        "properties": {
+          "expected_expiry_date": {"type": "string", "format": "date"},
+          "new_expiry_date": {"type": "string", "format": "date"}
+        }
+      },
+      "Item": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/LegacyExpiration"},
+          {"$ref": "#/components/schemas/Expiration"},
+          {"$ref": "#/components/schemas/Event"}
+        ]
+      },
+      "LegacyExpiration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "categoryId",
+          "category",
+          "version",
+          "expiryType",
+          "effectiveExpiryDate",
+          "renewalMode",
+          "canRenew"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "categoryId": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "category": {"type": ["string", "null"]},
+          "version": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "expiryType": {"type": "string", "enum": ["ONCE", "RECURRING", "NEVER"]},
+          "effectiveExpiryDate": {"type": ["string", "null"], "format": "date"},
+          "renewalMode": {"type": ["string", "null"], "enum": ["AUTOMATIC", "MANUAL", null]},
+          "canRenew": {"type": "boolean"}
+        },
+        "description": "Only for an already-authorized expiration-only grant from before the CRUD migration."
+      },
+      "Expiration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "categoryId",
+          "category",
+          "version",
+          "masterItemId",
+          "recurrenceYears",
+          "recurrenceMonths",
+          "recurrenceDays",
+          "notes",
+          "notificationMessage",
+          "reminderTimes",
+          "expiryType",
+          "effectiveExpiryDate",
+          "renewalMode",
+          "canRenew",
+          "itemKind",
+          "expiryDate",
+          "renewedThrough",
+          "expirationStatus"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "categoryId": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "category": {"type": ["string", "null"]},
+          "version": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "masterItemId": {"type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991},
+          "recurrenceYears": {"type": ["integer", "null"], "minimum": 0, "maximum": 999},
+          "recurrenceMonths": {"type": ["integer", "null"], "minimum": 0, "maximum": 999},
+          "recurrenceDays": {"type": ["integer", "null"], "minimum": 0, "maximum": 999},
+          "notes": {"type": ["string", "null"]},
+          "notificationMessage": {"type": ["string", "null"]},
+          "reminderTimes": {"$ref": "#/components/schemas/ReminderTimes"},
+          "expiryType": {"type": "string", "enum": ["ONCE", "RECURRING", "NEVER"]},
+          "effectiveExpiryDate": {"type": ["string", "null"], "format": "date"},
+          "renewalMode": {"type": ["string", "null"], "enum": ["AUTOMATIC", "MANUAL", null]},
+          "canRenew": {"type": "boolean"},
+          "itemKind": {"const": "EXPIRATION"},
+          "expiryDate": {"type": ["string", "null"], "format": "date"},
+          "renewedThrough": {"type": ["string", "null"], "format": "date"},
+          "expirationStatus": {"type": "string", "enum": ["NO_EXPIRY", "OVERDUE", "DUE_TODAY", "EXPIRING_SOON", "UPCOMING"]}
+        }
+      },
+      "Event": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "categoryId",
+          "category",
+          "version",
+          "masterItemId",
+          "recurrenceYears",
+          "recurrenceMonths",
+          "recurrenceDays",
+          "notes",
+          "notificationMessage",
+          "reminderTimes",
+          "itemKind",
+          "repeatMode",
+          "event",
+          "eventStatus",
+          "currentOccurrences",
+          "nextOccurrence",
+          "anchorOccurrence"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "categoryId": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+          "category": {"type": ["string", "null"]},
+          "version": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "masterItemId": {"type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991},
+          "recurrenceYears": {"type": ["integer", "null"], "minimum": 0, "maximum": 999},
+          "recurrenceMonths": {"type": ["integer", "null"], "minimum": 0, "maximum": 999},
+          "recurrenceDays": {"type": ["integer", "null"], "minimum": 0, "maximum": 999},
+          "notes": {"type": ["string", "null"]},
+          "notificationMessage": {"type": ["string", "null"]},
+          "reminderTimes": {"$ref": "#/components/schemas/ReminderTimes"},
+          "itemKind": {"const": "EVENT"},
+          "repeatMode": {"type": "string", "enum": ["ONCE", "RECURRING"]},
+          "event": {"$ref": "#/components/schemas/EventDetails"},
+          "eventStatus": {"type": "string", "enum": ["UPCOMING", "ONGOING", "ENDED"]},
+          "currentOccurrences": {"type": "array", "items": {"$ref": "#/components/schemas/EventOccurrence"}},
+          "nextOccurrence": {"anyOf": [{"$ref": "#/components/schemas/EventOccurrence"}, {"type": "null"}]},
+          "anchorOccurrence": {"anyOf": [{"$ref": "#/components/schemas/EventOccurrence"}, {"type": "null"}]}
+        }
+      },
+      "ItemPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "nextCursor"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/Item"}, "maxItems": 20},
+          "nextCursor": {"type": ["string", "null"]}
+        }
+      },
+      "CategoryPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "nextCursor"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name"],
+              "properties": {"id": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "name": {"type": "string"}}
+            },
+            "maxItems": 20
+          },
+          "nextCursor": {"type": ["string", "null"]}
+        }
+      },
+      "TemplatePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "nextCursor"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name", "categoryId"],
+              "properties": {
+                "id": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                "name": {"type": "string"},
+                "categoryId": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+              }
+            },
+            "maxItems": 20
+          },
+          "nextCursor": {"type": ["string", "null"]}
+        }
+      },
+      "WriteReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version"],
+        "properties": {"id": {"type": "string", "format": "uuid"}, "version": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+      },
+      "OAuthError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {"error": {"type": "string"}}
+      },
+      "ValidationError": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "statusCode": {"type": "integer"},
+          "message": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+          "error": {"type": "string"}
+        },
+        "required": ["statusCode", "message"]
+      },
+      "Error": {
+        "anyOf": [{"$ref": "#/components/schemas/OAuthError"}, {"$ref": "#/components/schemas/ValidationError"}]
+      },
+      "ScopeString": {
+        "type": "string",
+        "maxLength": 128,
+        "description": "Single-space-separated subset of items:read, items:create, items:update, items:delete."
+      },
+      "TokenRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["grant_type", "code", "code_verifier", "redirect_uri"],
+            "properties": {
+              "grant_type": {"const": "authorization_code"},
+              "code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+              "code_verifier": {"type": "string", "pattern": "^[A-Za-z0-9._~-]{43,128}$"},
+              "redirect_uri": {"type": "string", "format": "uri"},
+              "resource": {"const": "urn:lapse:integrations:v1"}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["grant_type", "refresh_token"],
+            "properties": {
+              "grant_type": {"const": "refresh_token"},
+              "refresh_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+              "scope": {"$ref": "#/components/schemas/ScopeString"},
+              "resource": {"const": "urn:lapse:integrations:v1"}
+            }
+          }
+        ]
+      },
+      "Tokens": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["access_token", "refresh_token", "token_type", "expires_in", "scope"],
+        "properties": {
+          "access_token": {"type": "string"},
+          "refresh_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
+          "token_type": {"const": "Bearer"},
+          "expires_in": {"const": 600},
+          "scope": {"$ref": "#/components/schemas/ScopeString"}
+        }
+      },
+      "Jwks": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["keys"],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kty", "n", "e", "kid", "alg", "use"],
+              "properties": {
+                "kty": {"const": "RSA"},
+                "n": {"type": "string"},
+                "e": {"type": "string"},
+                "kid": {"type": "string"},
+                "alg": {"const": "RS256"},
+                "use": {"const": "sig"}
+              }
+            }
+          }
+        }
+      },
+      "Discovery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "revocation_endpoint",
+          "jwks_uri",
+          "response_types_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "scopes_supported",
+          "token_endpoint_auth_methods_supported",
+          "revocation_endpoint_auth_methods_supported",
+          "authorization_response_iss_parameter_supported"
+        ],
+        "properties": {
+          "issuer": {"type": "string", "format": "uri"},
+          "authorization_endpoint": {"type": "string", "format": "uri"},
+          "token_endpoint": {"type": "string", "format": "uri"},
+          "revocation_endpoint": {"type": "string", "format": "uri"},
+          "jwks_uri": {"type": "string", "format": "uri"},
+          "response_types_supported": {"type": "array", "items": {"type": "string", "enum": ["code"]}},
+          "grant_types_supported": {"type": "array", "items": {"type": "string", "enum": ["authorization_code", "refresh_token"]}},
+          "code_challenge_methods_supported": {"type": "array", "items": {"type": "string", "enum": ["S256"]}},
+          "scopes_supported": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["items:read", "items:create", "items:update", "items:delete"]}
+          },
+          "token_endpoint_auth_methods_supported": {"type": "array", "items": {"type": "string", "enum": ["client_secret_basic"]}},
+          "revocation_endpoint_auth_methods_supported": {"type": "array", "items": {"type": "string", "enum": ["client_secret_basic"]}},
+          "authorization_response_iss_parameter_supported": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

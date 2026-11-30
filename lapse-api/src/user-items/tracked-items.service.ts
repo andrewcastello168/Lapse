@@ -30,6 +30,7 @@ import {
 } from '../expiration/events.js';
 import { plainText } from '../expiration/notification-content.js';
 import { withImages } from '../catalog-images.js';
+import type { RenewUserItemDto } from './dto/renew-user-item.dto.js';
 
 export type TrackedRow = UserItemRow & {
   item_kind: 'EXPIRATION' | 'EVENT';
@@ -42,6 +43,9 @@ export class TrackedItemsService {
     @Inject(DATABASE) private readonly db: Knex,
     private readonly expirations: UserItemsService,
   ) {}
+  inTransaction(db: Knex.Transaction) {
+    return new TrackedItemsService(db, new UserItemsService(db));
+  }
   private query(userId: string, includeNotes = true) {
     const columns = [
       'id',
@@ -272,15 +276,21 @@ export class TrackedItemsService {
     } as EventItem);
   }
   async create(userId: string, dto: CreateTrackedItemDto, zone: string) {
+    const id = await this.createRecord(userId, dto);
+    return dto.itemKind === 'EXPIRATION'
+      ? this.expirations.findOne(userId, id, zone)
+      : this.findOne(userId, id, zone);
+  }
+  async createRecord(userId: string, dto: CreateTrackedItemDto) {
     if (dto.itemKind === 'EXPIRATION')
-      return this.expirations.create(userId, this.expiration(dto), zone);
+      return this.expirations.createRecord(userId, this.expiration(dto));
     this.eventOnly(dto);
     if (!dto.event) throw new BadRequestException('Provide event details');
     const schedule = this.repetition(dto),
       event = eventDetails(dto.event!);
     const notes = plainText(dto.notes, 4000),
       message = plainText(dto.notificationMessage, 300, 1200);
-    const id = await this.db.transaction(async (t) => {
+    return this.db.transaction(async (t) => {
       let mcId = dto.mcId,
         name = plainText(dto.itemName, 100);
       if (dto.miId != null) {
@@ -332,7 +342,6 @@ export class TrackedItemsService {
         );
       return row.id as string;
     });
-    return this.findOne(userId, id, zone);
   }
   async update(
     userId: string,
@@ -340,6 +349,12 @@ export class TrackedItemsService {
     dto: UpdateTrackedItemDto,
     zone: string,
   ) {
+    const kind = await this.updateRecord(userId, id, dto);
+    return kind === 'EXPIRATION'
+      ? this.expirations.findOne(userId, id, zone)
+      : this.findOne(userId, id, zone);
+  }
+  async updateRecord(userId: string, id: string, dto: UpdateTrackedItemDto) {
     const row = await this.query(userId).where('ui.id', id).first();
     if (!row) throw new NotFoundException('Item not found');
     if (dto.itemKind !== undefined && dto.itemKind !== row.item_kind)
@@ -355,26 +370,22 @@ export class TrackedItemsService {
         throw new BadRequestException(
           'Use expiration item settings for expiration reminders',
         );
-      return this.expirations.update(
-        userId,
-        id,
-        {
-          mcId: dto.mcId,
-          itemName: dto.itemName,
-          expiryDate: dto.expiryDate,
-          recurrenceYears: dto.recurrenceYears,
-          recurrenceMonths: dto.recurrenceMonths,
-          recurrenceDays: dto.recurrenceDays,
-          notes: dto.notes,
-          notificationMessage: dto.notificationMessage,
-          expectedVersion: dto.expectedVersion,
-          resetConfirmation: dto.resetConfirmation,
-          expectedRenewedThrough: dto.expectedRenewedThrough,
-          expiryType: dto.expiryType as ExpiryType | undefined,
-          renewalMode: dto.renewalMode as RenewalMode | undefined,
-        },
-        zone,
-      );
+      await this.expirations.updateRecord(userId, id, {
+        mcId: dto.mcId,
+        itemName: dto.itemName,
+        expiryDate: dto.expiryDate,
+        recurrenceYears: dto.recurrenceYears,
+        recurrenceMonths: dto.recurrenceMonths,
+        recurrenceDays: dto.recurrenceDays,
+        notes: dto.notes,
+        notificationMessage: dto.notificationMessage,
+        expectedVersion: dto.expectedVersion,
+        resetConfirmation: dto.resetConfirmation,
+        expectedRenewedThrough: dto.expectedRenewedThrough,
+        expiryType: dto.expiryType as ExpiryType | undefined,
+        renewalMode: dto.renewalMode as RenewalMode | undefined,
+      });
+      return 'EXPIRATION';
     }
     this.eventOnly(dto);
     if (dto.event === null)
@@ -469,7 +480,10 @@ export class TrackedItemsService {
           dto.reminderTimes ?? null,
         );
     });
-    return this.findOne(userId, id, zone);
+    return 'EVENT';
+  }
+  renewRecord(userId: string, id: string, dto: RenewUserItemDto) {
+    return this.expirations.renewRecord(userId, id, dto);
   }
   async remove(userId: string, id: string) {
     if (!(await this.db('user_items').where({ id, user_id: userId }).del()))

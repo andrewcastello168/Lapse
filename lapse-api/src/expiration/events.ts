@@ -276,6 +276,31 @@ export function eventOccurrences(
   return Array.from(iterateEventOccurrences(item, from, to, now, overlap));
 }
 
+export function eventTimeline(
+  item: EventItem,
+  from: string,
+  to: string,
+  zone: string,
+) {
+  return eventOccurrences(item, addDays(from, -2), addDays(to, 2))
+    .map((event) => ({
+      event,
+      date: item.event.all_day
+        ? event.startDate
+        : todayInZone(zone, new Date(event.startsAt)),
+      end: item.event.all_day
+        ? event.endDate
+        : todayInZone(
+            zone,
+            new Date(
+              Date.parse(event.endsAt ?? event.startsAt) -
+                (event.endsAt ? 1 : 0),
+            ),
+          ),
+    }))
+    .filter(({ date, end }) => date <= to && end >= from);
+}
+
 export function eventSummary(item: EventItem, now = Date.now()) {
   const today = todayInZone(item.event.timezone, new Date(now));
   const current = eventOccurrences(item, today, today, now).filter(

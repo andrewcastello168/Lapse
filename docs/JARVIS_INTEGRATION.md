@@ -8,11 +8,11 @@ This implementation starts from Lapse `main` at `153f08a67a2a7722b1bff0a05b9c4dd
 
 ## Enablement and approved clients
 
-The integration is disabled when both integration issuer and key are unset. A partially configured issuer/key fails startup. Apply migrations with the existing Lapse migration runner before enabling routes. Configure the server separately from JARVIS.
+The integration is disabled when both integration issuer and key are unset. Enabling it requires a signing key and a canonical HTTPS issuer. Hosted Vercel supplies the issuer domain automatically. Apply migrations with the existing Lapse migration runner before enabling routes.
 
 | Variable | Purpose |
 | --- | --- |
-| `LAPSE_INTEGRATION_ISSUER` | Exact public HTTPS origin, without a path or trailing slash. It serves authorization, tokens, signing discovery and the resource API. |
+| `LAPSE_INTEGRATION_ISSUER` | Optional override on hosted Vercel and required elsewhere when the integration is enabled. Use the exact public HTTPS origin, without a path or trailing slash. |
 | `LAPSE_INTEGRATION_PRIVATE_KEY` | Base64-encoded PEM RSA private key of at least 2,048 bits. Provision independently of ordinary `JWT_SECRET`. Only Lapse holds it. |
 | `LAPSE_INTEGRATION_TLS_PROXY` | Optional IP for a self-hosted immediate proxy. That peer must terminate TLS, overwrite `X-Forwarded-Proto` and restrict direct backend access. Leave empty for hosted Vercel or direct Nest TLS. |
 | `LAPSE_INTEGRATION_CLIENT_ID` | Operator command only. Stable approved client identifier, 3–80 characters from letters, digits, dot, underscore or hyphen. |
@@ -32,8 +32,8 @@ Use the existing server database access boundary. Keep integration tables inacce
 
 ## Deploy the Lapse API to Vercel
 
-1. In the Vercel project for the API, use `lapse-api` as the Root Directory and select Node.js 24. Vercel detects NestJS from `src/main.ts` and serves the existing paths directly, including the OAuth and discovery routes. Use the existing Lapse API environment settings for the deployment. [NestJS on Vercel](https://vercel.com/docs/frameworks/backend/nestjs)
-2. Enable access to **System Environment Variables** in Vercel. The integration recognizes hosted deployments using Vercel's `VERCEL` and `VERCEL_ENV`. Set `LAPSE_INTEGRATION_ISSUER` to the exact HTTPS API domain the client will use and `LAPSE_INTEGRATION_PRIVATE_KEY` as a sensitive server-side environment variable for that environment. Leave `LAPSE_INTEGRATION_TLS_PROXY` empty. Lapse verifies the issuer host and HTTPS scheme at Vercel ingress. An alias or a different preview URL needs its own matching issuer configuration. [Vercel system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) · [Vercel request headers](https://vercel.com/docs/headers/request-headers)
+1. In the Vercel project for the API, use `lapse-api` as the Root Directory and select Node.js 22.x or 24.x. Vercel detects NestJS from `src/main.ts` and serves the existing paths directly, including the OAuth and discovery routes. Use the existing Lapse API environment settings for the deployment. [NestJS on Vercel](https://vercel.com/docs/frameworks/backend/nestjs)
+2. Enable access to **System Environment Variables** in Vercel. Add `LAPSE_INTEGRATION_PRIVATE_KEY` as a sensitive server-side variable for the environment. Leave `LAPSE_INTEGRATION_TLS_PROXY` empty. In production, Lapse uses the HTTPS domain in `VERCEL_PROJECT_PRODUCTION_URL`. In Preview, it uses `VERCEL_BRANCH_URL` with `VERCEL_URL` as a fallback. Choose that HTTPS origin as the Lapse URL in JARVIS. If you prefer another domain assigned to the same deployment, set `LAPSE_INTEGRATION_ISSUER` to that origin. Lapse only serves OAuth requests on the selected host over HTTPS. [Vercel system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) · [Vercel request headers](https://vercel.com/docs/headers/request-headers)
 3. Use the existing Lapse migration procedure to apply `202611300001_jarvis_integration_v1.cjs` before enabling consent, token exchange, or resource access in that database. Migrations run separately from the Vercel build and request handler.
 4. Redeploy after changing the environment variables. The public discovery check is `GET /.well-known/oauth-authorization-server` on the issuer domain. It should return HTTP 200 with the configured issuer. `GET /.well-known/jwks.json` should return the public RSA key. For browser and server-to-server access, those routes and the OAuth/resource routes must be reachable on the chosen domain without an additional Vercel sign-in prompt.
 5. Register the JARVIS confidential client using the operator command once JARVIS has an exact HTTPS callback. The client ID, name, secret and redirect URI are operator inputs. Discovery does not require client registration.

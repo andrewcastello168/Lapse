@@ -281,13 +281,13 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
 
     it('serves OAuth on the configured Vercel HTTPS origin and retains per-client IP limits', async () => {
       const settings = integrationConfig({
-        LAPSE_INTEGRATION_ISSUER: config.issuer,
         LAPSE_INTEGRATION_PRIVATE_KEY:
           Buffer.from(signingPem).toString('base64'),
         VERCEL: '1',
         VERCEL_ENV: 'preview',
+        VERCEL_BRANCH_URL: new URL(config.issuer).host,
       });
-      expect(settings?.vercel).toBe(true);
+      expect(settings).toMatchObject({ vercel: true, issuer: config.issuer });
       const host = new URL(config.issuer).host;
       // Express receives plain HTTP once the managed ingress terminates TLS.
       const upstream = request(app.getHttpAdapter().getInstance());

@@ -52,9 +52,19 @@ export function integrationConfig(
   if (!env.LAPSE_INTEGRATION_ISSUER && !env.LAPSE_INTEGRATION_PRIVATE_KEY)
     return null;
   try {
-    const raw = env.LAPSE_INTEGRATION_ISSUER ?? '';
-    const url = httpsUrl(raw + '/');
-    if (url.origin !== raw) throw new Error();
+    const vercel =
+      env.VERCEL === '1' &&
+      (env.VERCEL_ENV === 'production' || env.VERCEL_ENV === 'preview');
+    let issuer = env.LAPSE_INTEGRATION_ISSUER ?? '';
+    if (!issuer && vercel) {
+      const host =
+        env.VERCEL_ENV === 'production'
+          ? env.VERCEL_PROJECT_PRODUCTION_URL
+          : env.VERCEL_BRANCH_URL || env.VERCEL_URL;
+      if (host) issuer = 'https://' + host;
+    }
+    const url = httpsUrl(issuer + '/');
+    if (url.origin !== issuer) throw new Error();
     const proxy = env.LAPSE_INTEGRATION_TLS_PROXY?.trim() || null;
     if (proxy && !isIP(proxy)) throw new Error();
     const signingKey = createPrivateKey(
@@ -71,10 +81,7 @@ export function integrationConfig(
     const kid = hash(
       publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
     ).slice(0, 32);
-    const vercel =
-      env.VERCEL === '1' &&
-      (env.VERCEL_ENV === 'production' || env.VERCEL_ENV === 'preview');
-    return { issuer: raw, signingKey, publicKey, kid, proxy, vercel };
+    return { issuer, signingKey, publicKey, kid, proxy, vercel };
   } catch {
     throw new Error(
       'Invalid Lapse integration HTTPS issuer, RSA private key, or trusted TLS proxy configuration',

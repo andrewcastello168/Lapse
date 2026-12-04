@@ -1,13 +1,11 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule, ObserveInstrument } from './app.module.js';
+import { AppModule } from './app.module.js';
 import { ValidationPipe } from '@nestjs/common';
 import { DatabaseExceptionFilter } from './database/database-exception.filter.js';
 import { limitIntegrationRequests } from './integrations/http.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    instrument: ObserveInstrument,
-  });
+  const app = await NestFactory.create(AppModule);
   limitIntegrationRequests(app);
 
   app.useGlobalPipes(
@@ -35,4 +33,7 @@ async function bootstrap() {
   await app.listen(process.env.PORT ?? 3000, '0.0.0.0');
 }
 
-await bootstrap();
+bootstrap().catch((error) => {
+  console.error('[BOOT] Fatal error:', error);
+  process.exit(1);
+});

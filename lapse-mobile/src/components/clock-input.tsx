@@ -15,15 +15,16 @@ export function ClockInput({
 }: {
   label: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
   wholeHour?: boolean;
 }) {
   const { colors: c, dark } = usePreferences();
   const [show, setShow] = useState(false);
   const date = clockDate(value);
+  const timeLabel = value ? formatTime(date) : "Choose time";
   const select = (next: string) => {
     if (!wholeHour || next)
-      onChange(wholeHour ? hourClock(Number(next.slice(0, 2))) : next);
+      onChange?.(wholeHour ? hourClock(Number(next.slice(0, 2))) : next);
   };
   const field = {
     minHeight: 50,
@@ -33,11 +34,15 @@ export function ClockInput({
     padding: 12,
   };
   return (
-    <View style={{ marginBottom: 16, gap: 8 }}>
+    <View style={{ marginBottom: onChange ? 16 : 0, gap: 8 }}>
       <Text style={{ color: c.text, fontSize: 13, fontWeight: "600" }}>
         {label}
       </Text>
-      {Platform.OS === "web" ? (
+      {!onChange ? (
+        <View style={field}>
+          <Text style={{ color: c.text }}>{timeLabel}</Text>
+        </View>
+      ) : Platform.OS === "web" ? (
         createElement("input", {
           type: "time",
           "aria-label": label,
@@ -59,18 +64,14 @@ export function ClockInput({
         <MotionPressable
           accessibilityRole="button"
           accessibilityLabel={label}
-          accessibilityValue={{
-            text: value ? formatTime(date) : "Choose time",
-          }}
+          accessibilityValue={{ text: timeLabel }}
           onPress={() => setShow(!show)}
           style={field}
         >
-          <Text style={{ color: c.text }}>
-            {value ? formatTime(date) : "Choose time"}
-          </Text>
+          <Text style={{ color: c.text }}>{timeLabel}</Text>
         </MotionPressable>
       )}
-      {show && Platform.OS !== "web" ? (
+      {show && onChange && Platform.OS !== "web" ? (
         <>
           <DateTimePicker
             value={date}

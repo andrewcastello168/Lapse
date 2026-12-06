@@ -124,13 +124,13 @@ export default function SettingsHome() {
         visible={confirm}
         title="Sign out?"
         confirm="Sign out"
+        danger
         busy={loading}
         onCancel={() => setConfirm(false)}
         onConfirm={() => void signOut()}
       >
         <Text style={{ color: c.muted, lineHeight: 22, marginBottom: 22 }}>
-          Your data stays in your account. Scheduled reminders on this device
-          will be cancelled.
+          {"You won't receive reminders on this device until you sign in again."}
         </Text>
       </ConfirmSheet>
     </Screen>

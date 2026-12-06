@@ -1,13 +1,13 @@
 import { MotionPressable } from "@/components/pressable";
 import { pressScale } from "@/hooks/motion";
 import { useSegments, router } from "expo-router";
-import { Guidance, GuideTarget, GuidedScroll } from "./guidance";
 import { useThemeColors } from "@/context/preferences";
 import { useState, type ReactNode } from "react";
 import { ChevronLeft, Eye, EyeOff, CircleHelp } from "lucide-react-native";
 import {
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   type TextInputProps,
   View,
@@ -32,7 +32,7 @@ export function Button({
   const colors = useThemeColors();
   const s = createStyles(colors);
   return (
-    <GuideTarget name={title}>
+    <View>
       <MotionPressable
         pressedScale={
           variant === "secondary" ? pressScale.secondary : pressScale.primary
@@ -59,7 +59,7 @@ export function Button({
           {title}
         </Text>
       </MotionPressable>
-    </GuideTarget>
+    </View>
   );
 }
 export function Input({
@@ -70,7 +70,7 @@ export function Input({
   const s = createStyles(colors);
   const [visible, setVisible] = useState(false);
   return (
-    <GuideTarget name={label ?? props.placeholder ?? "Input"}>
+    <View>
       <View style={s.group}>
         {label && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -119,7 +119,7 @@ export function Input({
           ) : null}
         </View>
       </View>
-    </GuideTarget>
+    </View>
   );
 }
 export function Card({
@@ -148,7 +148,11 @@ export function SectionTitle({
     <View style={s.row}>
       <Text style={s.title}>{title}</Text>
       {action && (
-        <MotionPressable accessibilityRole="button" onPress={onPress} hitSlop={10}>
+        <MotionPressable
+          accessibilityRole="button"
+          onPress={onPress}
+          hitSlop={10}
+        >
           <Text style={s.action}>{action}</Text>
         </MotionPressable>
       )}
@@ -177,63 +181,61 @@ export function Screen({
   const insets = useSafeAreaInsets();
   const inTabs = useSegments()[0] === "(tabs)";
   return (
-    <Guidance>
-      <KeyboardAvoidingView
-        style={[
-          s.screen,
-          {
-            paddingTop: insets.top,
-            paddingLeft: insets.left,
-            paddingRight: insets.right,
-            paddingBottom: footer || inTabs ? 0 : insets.bottom,
-          },
-        ]}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        {title ? (
-          <View style={s.header}>
-            {onBack ? (
-              <MotionPressable
-                pressedScale={pressScale.icon}
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                onPress={onBack}
-                style={s.headerAction}
-              >
-                <ChevronLeft size={22} color={colors.text} />
-              </MotionPressable>
-            ) : null}
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <GuideTarget name={title}>
-                <Text style={[s.headerTitle, !onBack && s.tabTitle]}>
-                  {title}
-                </Text>
-              </GuideTarget>
-            </View>
-            {trailing || onBack ? (
-              <View style={s.trailing}>{trailing}</View>
-            ) : null}
+    <KeyboardAvoidingView
+      style={[
+        s.screen,
+        {
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: footer || inTabs ? 0 : insets.bottom,
+        },
+      ]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
+      {title ? (
+        <View style={s.header}>
+          {onBack ? (
+            <MotionPressable
+              pressedScale={pressScale.icon}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              onPress={onBack}
+              style={s.headerAction}
+            >
+              <ChevronLeft size={22} color={colors.text} />
+            </MotionPressable>
+          ) : null}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[s.headerTitle, !onBack && s.tabTitle]}>{title}</Text>
           </View>
-        ) : null}
-        {scroll ? (
-          <GuidedScroll contentContainerStyle={s.content}>
-            {children}
-          </GuidedScroll>
-        ) : (
-          children
-        )}
-        {footer ? (
-          <View
-            style={[
-              s.footer,
-              { paddingBottom: Math.max(insets.bottom, spacing.md) },
-            ]}
-          >
-            {footer}
-          </View>
-        ) : null}
-      </KeyboardAvoidingView>
-    </Guidance>
+          {trailing || onBack ? (
+            <View style={s.trailing}>{trailing}</View>
+          ) : null}
+        </View>
+      ) : null}
+      {scroll ? (
+        <ScrollView
+          style={{ flex: 1, minHeight: 0 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={s.content}
+        >
+          {children}
+        </ScrollView>
+      ) : (
+        children
+      )}
+      {footer ? (
+        <View
+          style={[
+            s.footer,
+            { paddingBottom: Math.max(insets.bottom, spacing.md) },
+          ]}
+        >
+          {footer}
+        </View>
+      ) : null}
+    </KeyboardAvoidingView>
   );
 }
 const createStyles = (colors: Palette) =>

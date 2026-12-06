@@ -1,6 +1,5 @@
 import { MotionPressable } from "@/components/pressable";
 import { pressScale } from "@/hooks/motion";
-import { GuideTarget } from "@/components/guidance";
 import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Image, ScrollView, View } from "react-native";
@@ -33,7 +32,7 @@ export const windows = [
 export default function Home() {
   const { colors: c, timezone } = usePreferences();
   const { user } = useAuth();
-  const [window, setWindow] = useState("3M");
+  const [window, setWindow] = useState("7D");
   const { items, loading, error, reload } = useTrackedItems();
   const [categories, setCategories] = useState<Category[]>([]);
   useEffect(() => {
@@ -129,7 +128,7 @@ export default function Home() {
             lapse.
           </Text>
         </View>
-        <GuideTarget name="Notifications">
+        <View>
           <MotionPressable
             pressedScale={pressScale.icon}
             accessibilityRole="button"
@@ -139,7 +138,7 @@ export default function Home() {
           >
             <Bell color={c.text} size={22} />
           </MotionPressable>
-        </GuideTarget>
+        </View>
       </View>
       <Text
         style={{
@@ -160,7 +159,7 @@ export default function Home() {
         Here’s what’s coming up
         {user?.name ? `, ${user.name.split(" ")[0]}` : ""}.
       </Text>
-      <GuideTarget name="Date filters">
+      <View>
         <View
           style={{
             flexDirection: "row",
@@ -175,6 +174,7 @@ export default function Home() {
               key={value}
               accessibilityRole="tab"
               accessibilityState={{ selected: window === value }}
+              aria-selected={window === value}
               onPress={() => setWindow(value)}
               style={{
                 flex: 1,
@@ -197,7 +197,7 @@ export default function Home() {
             </MotionPressable>
           ))}
         </View>
-      </GuideTarget>
+      </View>
       <Feedback loading={loading} error={error} retry={reload} />
       {!loading && (!error || items.length > 0) ? (
         <>

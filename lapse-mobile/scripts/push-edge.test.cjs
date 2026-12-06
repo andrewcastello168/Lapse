@@ -165,6 +165,25 @@ test("device registration preserves verified owner/version and does not enable s
   assert.equal(registered.p_user, user);
   assert.equal(registered.p_version, 0);
 });
+test("device sign-out disables only the owned installation", async () => {
+  const writes = [];
+  const handler = create(env, async (url, init) => {
+    if (url.includes("/master_users?")) return auth(url);
+    writes.push([new URL(url), init]);
+    return Response.json([]);
+  });
+  const result = await handler(
+    await request({ action: "unregister", deviceId }),
+  );
+  assert.equal(result.status, 200);
+  assert.equal(writes.length, 1);
+  const [[url, init]] = writes;
+  assert.equal(url.pathname, "/rest/v1/notification_devices");
+  assert.equal(url.searchParams.get("id"), "eq." + deviceId);
+  assert.equal(url.searchParams.get("user_id"), "eq." + user);
+  assert.equal(init.method, "PATCH");
+  assert.deepEqual(JSON.parse(init.body), { enabled: false });
+});
 test("Edge verifies existing custom JWT signature, expiry and revocation before provider work", async () => {
   await assert.rejects(
     verifyJwt(await jwt(undefined, "wrong-secret"), env.jwtSecret),

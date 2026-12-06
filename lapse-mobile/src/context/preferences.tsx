@@ -17,6 +17,8 @@ export type Mode = "System" | "Light" | "Dark";
 export type Preferences = {
   mode: Mode;
   remindersEnabled: boolean;
+  reminderChoicePending: boolean;
+  notificationSetupComplete: boolean;
   reminderOffset: 1 | 3 | 7 | 30;
   reminderHour: number;
   timezone: string;
@@ -26,12 +28,14 @@ export type Preferences = {
   allDayReminderDays: number[];
 };
 const defaults: Preferences = {
-  mode: "Light",
+  mode: "System",
   timezoneMode: "automatic",
   reminderOffsets: [1],
   eventReminderMinutes: [15],
   allDayReminderDays: [0],
   remindersEnabled: true,
+  reminderChoicePending: false,
+  notificationSetupComplete: false,
   reminderOffset: 1,
   reminderHour: 9,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -44,6 +48,8 @@ const Context = createContext({
   notificationRevision: 0,
   update: (_value: Partial<Preferences>) => {},
   hydrateReminders: (_value: Partial<Preferences>) => {},
+  setReminderDelivery: (_enabled: boolean, _finishSetup = false) => {},
+  confirmReminderDelivery: (_enabled: boolean) => {},
 });
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -62,6 +68,7 @@ function UserPreferences({
   storageKey: string;
 }) {
   const { user } = useAuth();
+  const guest = !user;
   const [initialZone] = useState(user?.timezone ?? defaults.timezone);
   const scheme = useColorScheme();
   const [value, setValue] = useState<Preferences>({
@@ -90,9 +97,10 @@ function UserPreferences({
           );
           setValue({
             ...defaults,
-            mode: ["System", "Light", "Dark"].includes(saved.mode ?? "")
-              ? saved.mode!
-              : defaults.mode,
+            mode:
+              !guest && ["System", "Light", "Dark"].includes(saved.mode ?? "")
+                ? saved.mode!
+                : defaults.mode,
             timezone: resolved.timezone,
             timezoneMode: resolved.mode as "automatic" | "manual",
             reminderOffsets: reminderOffsetsOf(saved),
@@ -104,6 +112,8 @@ function UserPreferences({
               typeof saved.remindersEnabled === "boolean"
                 ? saved.remindersEnabled
                 : (saved.notifications?.[0] ?? true),
+            reminderChoicePending: saved.reminderChoicePending === true,
+            notificationSetupComplete: saved.notificationSetupComplete === true,
             reminderOffset: [1, 3, 7, 30].includes(saved.reminderOffset ?? 0)
               ? saved.reminderOffset!
               : 7,
@@ -125,7 +135,7 @@ function UserPreferences({
     return () => {
       active = false;
     };
-  }, [storageKey, initialZone]);
+  }, [storageKey, initialZone, guest]);
   useEffect(() => {
     if (!ready) return;
     setApiTimezone(value.timezone);
@@ -159,7 +169,13 @@ function UserPreferences({
       void api.profile({ timezone: value.timezone }).catch(() => {});
   }, [ready, user, value.timezone]);
   const hydrateReminders = useCallback((patch: Partial<Preferences>) => {
-    setValue((current) => ({ ...current, ...patch }));
+    setValue((current) => ({
+      ...current,
+      ...patch,
+      remindersEnabled: current.reminderChoicePending
+        ? current.remindersEnabled
+        : (patch.remindersEnabled ?? current.remindersEnabled),
+    }));
   }, []);
   const update = useCallback((patch: Partial<Preferences>) => {
     if (
@@ -171,6 +187,25 @@ function UserPreferences({
     )
       setNotificationRevision((current) => current + 1);
     setValue((current) => ({ ...current, ...patch }));
+  }, []);
+  const setReminderDelivery = useCallback(
+    (enabled: boolean, finishSetup = false) => {
+      setValue((current) => ({
+        ...current,
+        remindersEnabled: enabled,
+        reminderChoicePending: true,
+        notificationSetupComplete:
+          current.notificationSetupComplete || finishSetup,
+      }));
+    },
+    [],
+  );
+  const confirmReminderDelivery = useCallback((enabled: boolean) => {
+    setValue((current) =>
+      current.reminderChoicePending && current.remindersEnabled === enabled
+        ? { ...current, reminderChoicePending: false }
+        : current,
+    );
   }, []);
   const dark =
     value.mode === "Dark" || (value.mode === "System" && scheme === "dark");
@@ -184,6 +219,8 @@ function UserPreferences({
         colors: dark ? colors : lightColors,
         update,
         hydrateReminders,
+        setReminderDelivery,
+        confirmReminderDelivery,
       }}
     >
       {children}

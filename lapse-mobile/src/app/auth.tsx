@@ -1,7 +1,7 @@
 import { MotionPressable } from "@/components/pressable";
-import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { Image, View } from "react-native";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import { BackHandler, Image, Platform, View } from "react-native";
 import { Text } from "@/components/typography";
 import { Button, Input, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth";
@@ -57,6 +57,24 @@ function AuthForm({
   const signup = mode === "signup";
   const forgot = mode === "forgot";
   const reset = mode === "reset";
+  const goBack = useCallback(() => {
+    clearError();
+    if (forgot || reset) router.setParams({ mode: "signin", token: "" });
+    else router.dismissTo("/");
+  }, [clearError, forgot, reset]);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android") return;
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => {
+          goBack();
+          return true;
+        },
+      );
+      return () => subscription.remove();
+    }, [goBack]),
+  );
 
   async function submit() {
     setError("");
@@ -94,16 +112,11 @@ function AuthForm({
       }
       return;
     }
-    const success = signup
-      ? await signUp(name.trim(), email.trim(), password)
-      : await signIn(email.trim(), password);
-    if (success) router.replace("/(tabs)");
+    if (signup) await signUp(name.trim(), email.trim(), password);
+    else await signIn(email.trim(), password);
   }
   return (
-    <Screen
-      onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-      title=" "
-    >
+    <Screen onBack={goBack} title=" ">
       <View
         style={{
           paddingTop: 38,

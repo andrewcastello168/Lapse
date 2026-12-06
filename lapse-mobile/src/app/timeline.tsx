@@ -26,7 +26,7 @@ const options = [
 ];
 export default function Timeline() {
   const params = useLocalSearchParams<{ window?: string }>();
-  const [window, setWindow] = useState(params.window ?? "3M");
+  const [window, setWindow] = useState(params.window ?? "7D");
   const { colors: c, timezone } = usePreferences();
   const [items, setItems] = useState<TrackedItem[]>([]);
   const [page, setPage] = useState<TimelinePage | null>(null);
@@ -114,6 +114,7 @@ export default function Timeline() {
             key={value}
             accessibilityRole="tab"
             accessibilityState={{ selected: window === value }}
+            aria-selected={window === value}
             onPress={() => setWindow(value)}
             style={{
               flex: 1,

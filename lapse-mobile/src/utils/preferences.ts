@@ -37,3 +37,26 @@ export function resolveTimezone(
     return { timezone: fallback, mode };
   }
 }
+
+export type NotificationPermission =
+  "granted" | "undetermined" | "denied" | "unsupported";
+
+export function notificationSetupState(
+  completed: boolean,
+  initialPermission?: NotificationPermission,
+) {
+  if (
+    completed ||
+    initialPermission === "granted" ||
+    initialPermission === "unsupported"
+  )
+    return "complete";
+  return initialPermission ? "required" : "checking";
+}
+
+export function deliveryPreference(
+  local: { remindersEnabled: boolean; reminderChoicePending: boolean },
+  remoteEnabled: boolean,
+) {
+  return local.reminderChoicePending ? local.remindersEnabled : remoteEnabled;
+}

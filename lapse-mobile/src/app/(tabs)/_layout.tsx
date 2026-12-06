@@ -1,14 +1,7 @@
-import { Tabs, useRouter, usePathname } from "expo-router";
+import { Tabs, useRouter } from "expo-router";
 import { PlatformPressable } from "expo-router/react-navigation";
-import {
-  Alert,
-  Animated,
-  BackHandler,
-  Platform,
-  View,
-  useWindowDimensions,
-} from "react-native";
-import { useEffect, type ComponentProps } from "react";
+import { Animated, Platform, View, useWindowDimensions } from "react-native";
+import type { ComponentProps } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   CalendarDays,
@@ -20,7 +13,8 @@ import {
 import { useThemeColors } from "@/context/preferences";
 import { pressScale, usePressMotion } from "@/hooks/motion";
 
-const AnimatedTabPressable = Animated.createAnimatedComponent(PlatformPressable);
+const AnimatedTabPressable =
+  Animated.createAnimatedComponent(PlatformPressable);
 
 function TabButton({
   style,
@@ -51,26 +45,6 @@ export default function TabsLayout() {
   const inset = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const router = useRouter();
-  const pathname = usePathname();
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (pathname !== "/" && pathname !== "/(tabs)") {
-        if (router.canGoBack()) router.back();
-        else router.replace("/(tabs)");
-      } else
-        Alert.alert("Exit Lapse?", "You are on the Home screen.", [
-          { text: "Stay", style: "cancel" },
-          {
-            text: "Exit",
-            style: "destructive",
-            onPress: () => BackHandler.exitApp(),
-          },
-        ]);
-      return true;
-    });
-    return () => listener.remove();
-  }, [pathname, router]);
   const bottom = Math.max(inset.bottom, Platform.OS === "android" ? 8 : 4);
   return (
     <Tabs

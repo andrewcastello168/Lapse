@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Platform, Switch, View } from "react-native";
 import { Text } from "@/components/typography";
-import { Check, ChevronRight, UserRound } from "lucide-react-native";
+import { Bell, Check, ChevronRight, UserRound } from "lucide-react-native";
 import Constants from "expo-constants";
 import { Button, Input, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth";
@@ -37,7 +37,9 @@ export default function Settings() {
   const { user, updateUser, signOut } = useAuth();
   const notifications = useLocalNotifications();
   const permissionAllowed = notifications.permission === "granted";
-  const permissionUnavailable = notifications.permission === "unsupported";
+  const permissionUnavailable =
+    notifications.permission === null || notifications.permission === "unsupported";
+  const notificationsOn = prefs.remindersEnabled && permissionAllowed;
   const [name, setName] = useState(user?.name ?? "");
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
@@ -236,6 +238,7 @@ export default function Settings() {
       {section === "notifications" ? (
         <View style={{ gap: 24, paddingTop: 14 }}>
           <View>
+            {heading("NOTIFICATIONS")}
             <View
               style={{
                 flexDirection: "row",
@@ -244,16 +247,30 @@ export default function Settings() {
                 minHeight: 52,
               }}
             >
-              <Text style={{ flex: 1, color: c.text }}>Push notifications</Text>
+              <Bell color={c.muted} size={20} />
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={{ color: c.text, fontWeight: "600" }}>
+                  Reminders
+                </Text>
+                <Text style={{ color: c.muted, fontSize: 13, lineHeight: 19 }}>
+                  Get notified about upcoming expiries and meetings.
+                </Text>
+              </View>
               <Switch
-                accessibilityLabel="Push notifications"
-                value={prefs.remindersEnabled}
+                accessibilityLabel="Reminders"
+                accessibilityHint={
+                  notifications.permission === "denied"
+                    ? "Opens device settings"
+                    : notifications.permission === "undetermined"
+                      ? "Requests notification permission"
+                      : undefined
+                }
+                value={notificationsOn}
+                disabled={
+                  permissionUnavailable || notifications.changingPermission
+                }
                 trackColor={{ true: c.accent, false: c.border }}
-                onValueChange={(enabled) => {
-                  prefs.update({ remindersEnabled: enabled });
-                  if (enabled && notifications.permission === "undetermined")
-                    void notifications.requestPermission();
-                }}
+                onValueChange={(enabled) => void notifications.setEnabled(enabled)}
               />
             </View>
           </View>
@@ -284,56 +301,22 @@ export default function Settings() {
               }
             />
           </View>
-          <View style={{ gap: 12 }}>
-            {heading("Device")}
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 12,
-                minHeight: 52,
-              }}
-            >
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: c.text }}>Notification permission</Text>
-                <Text style={{ color: c.muted, fontSize: 13 }}>
-                  {permissionUnavailable
-                    ? "Unavailable on this device"
-                    : permissionAllowed
-                      ? "Allowed"
-                      : "Not allowed"}
-                </Text>
-              </View>
-              <Switch
-                accessibilityLabel="Notification permission"
-                accessibilityHint={
-                  notifications.permission === "undetermined"
-                    ? "Requests notification permission"
-                    : "Opens device settings"
-                }
-                value={permissionAllowed}
-                disabled={permissionUnavailable}
-                trackColor={{ true: c.accent, false: c.border }}
-                onValueChange={() => void notifications.managePermission()}
+          {notifications.error ? (
+            <View style={{ gap: 12 }}>
+              <Text
+                accessibilityRole="alert"
+                style={{ color: c.danger, lineHeight: 21 }}
+              >
+                {notifications.error}
+              </Text>
+              <Button
+                title="Retry reminder connection"
+                variant="secondary"
+                disabled={notifications.syncing}
+                onPress={() => void notifications.sync()}
               />
             </View>
-            {notifications.error ? (
-              <>
-                <Text
-                  accessibilityRole="alert"
-                  style={{ color: c.danger, lineHeight: 21 }}
-                >
-                  {notifications.error}
-                </Text>
-                <Button
-                  title="Retry reminder connection"
-                  variant="secondary"
-                  disabled={notifications.syncing}
-                  onPress={() => void notifications.sync()}
-                />
-              </>
-            ) : null}
-          </View>
+          ) : null}
         </View>
       ) : null}
       {section === "appearance" ? (

@@ -1,18 +1,15 @@
 import { ActivityIndicator, View } from "react-native";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
-import {
-  Stack,
-  useGlobalSearchParams,
-  usePathname,
-  useRouter,
-  useSegments,
-} from "expo-router";
+import { Stack, useGlobalSearchParams, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "@/context/auth";
 import { PreferencesProvider, usePreferences } from "@/context/preferences";
-import { NotificationsProvider } from "@/context/notifications";
+import {
+  NotificationsProvider,
+  useLocalNotifications,
+} from "@/context/notifications";
 import { useSystemReducedMotion } from "@/hooks/motion";
 
 export default function RootLayout() {
@@ -44,14 +41,18 @@ export default function RootLayout() {
 }
 function AppNavigator() {
   const { colors, dark, ready } = usePreferences();
-  const { initializing } = useAuth();
+  const { initializing, user } = useAuth();
+  const { onboarding } = useLocalNotifications();
+  const pathname = usePathname();
+  const { mode } = useGlobalSearchParams<{ mode?: string }>();
+  const recovering =
+    pathname === "/auth" && (mode === "reset" || mode === "forgot");
   const reducedMotion = useSystemReducedMotion();
   // Don't render protected screens or fetch data until session hydration completes.
   return (
     <>
       <StatusBar style={dark ? "light" : "dark"} />
-      <RouteGuard />
-      {initializing || !ready ? (
+      {initializing || !ready || onboarding === "checking" ? (
         <View
           style={{
             flex: 1,
@@ -73,48 +74,30 @@ function AppNavigator() {
             contentStyle: { backgroundColor: colors.bg },
           }}
         >
-          <Stack.Screen name="index" />
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="auth" />
-          <Stack.Screen name="add-flow" options={{ gestureEnabled: false }} />
-          <Stack.Screen name="item/[id]" />
-          <Stack.Screen name="settings" />
+          <Stack.Protected guard={!user}>
+            <Stack.Screen name="index" options={{ gestureEnabled: false }} />
+          </Stack.Protected>
+          <Stack.Protected guard={!!user && onboarding === "required"}>
+            <Stack.Screen
+              name="notification-setup"
+              options={{ gestureEnabled: false }}
+            />
+          </Stack.Protected>
+          <Stack.Protected guard={!!user && onboarding === "complete"}>
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="add-flow" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="item/[id]" />
+            <Stack.Screen name="settings" />
+            <Stack.Screen name="categories" />
+            <Stack.Screen name="help" />
+            <Stack.Screen name="notifications" />
+            <Stack.Screen name="timeline" />
+          </Stack.Protected>
+          <Stack.Protected guard={recovering || !user}>
+            <Stack.Screen name="auth" />
+          </Stack.Protected>
         </Stack>
       )}
     </>
   );
-}
-function RouteGuard() {
-  const { user, initializing } = useAuth();
-  const segments = useSegments();
-  const router = useRouter();
-  const pathname = usePathname();
-  const params = useGlobalSearchParams<{ mode?: string; intro?: string }>();
-  useEffect(() => {
-    if (initializing) return;
-    const inAuth = segments[0] === "auth";
-    const inTabs = segments[0] === "(tabs)";
-    const inFlow = !!segments[0] && !inAuth && !inTabs;
-    if (!user && pathname === "/" && params.intro !== "1")
-      router.replace("/auth?mode=signin");
-    else if (!user && (inTabs || inFlow)) router.replace("/auth?mode=signin");
-    else if (
-      user &&
-      inAuth &&
-      params.mode !== "reset" &&
-      params.mode !== "forgot"
-    )
-      router.replace("/(tabs)");
-    else if (user && !inTabs && !inFlow && pathname === "/")
-      router.replace("/(tabs)");
-  }, [
-    initializing,
-    pathname,
-    router,
-    segments,
-    user,
-    params.mode,
-    params.intro,
-  ]);
-  return null;
 }

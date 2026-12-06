@@ -4,6 +4,7 @@ import {
   type ItemContent,
 } from "@/components/item-content-fields";
 import { EventDetailsScreen } from "@/components/event-details";
+import { ExpiryDateCard } from "@/components/expiry-date-card";
 import {
   isEvent,
   type TrackedItem,
@@ -265,8 +266,6 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
       ? (categories.find((row) => String(row.id) === category)?.image_url ??
         item?.category_image_url)
       : item?.image_url;
-  const due = item?.days_remaining;
-  const overdue = due !== null && due !== undefined && due < 0;
   return (
     <Screen
       title={editing ? "Edit item" : " "}
@@ -452,58 +451,7 @@ function Details({ id, initial }: { id: string; initial: UserItem }) {
                   value={item.notification_message}
                 />
               ) : null}
-              <View
-                style={{
-                  borderRadius: 20,
-                  backgroundColor: overdue ? c.surface2 : c.accentTint,
-                  padding: 22,
-                  marginBottom: 24,
-                }}
-              >
-                <Text
-                  style={{
-                    color: overdue ? c.danger : c.accentDark,
-                    fontSize: 13,
-                    marginBottom: 9,
-                  }}
-                >
-                  {item.expiry_type === "NEVER"
-                    ? "No expiration date"
-                    : item.renewal_mode === "MANUAL"
-                      ? "Confirmed valid through"
-                      : item.expiry_type === "ONCE"
-                        ? "Expiration date"
-                        : "Next scheduled renewal"}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: item.expiry_type === "NEVER" ? 40 : 30,
-                    fontWeight: "700",
-                    color: overdue ? c.danger : c.text,
-                    letterSpacing: -1,
-                  }}
-                >
-                  {item.expiry_type === "NEVER"
-                    ? "∞"
-                    : formatDate(item.effective_expiry_date)}
-                </Text>
-                <Text
-                  style={{
-                    color: overdue ? c.danger : c.accentDark,
-                    fontSize: 14,
-                    marginTop: 7,
-                    lineHeight: 21,
-                  }}
-                >
-                  {due === null
-                    ? "This item doesn’t have an expiration date."
-                    : due === 0
-                      ? "Due today"
-                      : due! < 0
-                        ? Math.abs(due!) + " days overdue"
-                        : "In " + due + " days"}
-                </Text>
-              </View>
+              <ExpiryDateCard item={item} style={{ marginBottom: 24 }} />
               {item.expiry_type === "RECURRING" ? (
                 <>
                   <Detail

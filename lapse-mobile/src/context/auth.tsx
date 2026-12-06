@@ -1,5 +1,5 @@
 import { bounded } from "@/utils/local";
-import { unregisterPush } from "@/services/push-device";
+import { pausePushRegistration, unregisterPush } from "@/services/push-device";
 import { usePathname } from "expo-router";
 import {
   createContext,
@@ -141,6 +141,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const signOut = useCallback(async () => {
+    const resumePushRegistration = pausePushRegistration();
     setLoading(true);
     try {
       await unregisterPush().catch(() => {});
@@ -149,6 +150,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       /* Clear the local session even when offline. */
     } finally {
       setSession(null);
+      resumePushRegistration();
       await clearSession();
       setLoading(false);
     }

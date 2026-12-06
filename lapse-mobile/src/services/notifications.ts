@@ -31,13 +31,15 @@ export async function writeInbox(userId: string, entries: InboxEntry[]) {
   else await SecureStore.setItemAsync(storageKey(userId), raw);
 }
 let androidChannel: Promise<string | null> | undefined;
-export async function permission(request = false) {
-  if (Platform.OS === "web") return "unsupported" as const;
-  if (
+export const supportsNotificationPermission = () =>
+  Platform.OS !== "web" &&
+  !(
     Platform.OS === "android" &&
     Constants.executionEnvironment === "storeClient"
-  )
-    return "unsupported" as const;
+  );
+
+export async function permission(request = false) {
+  if (!supportsNotificationPermission()) return "unsupported" as const;
   if (Platform.OS === "android") {
     androidChannel ??= Notifications.setNotificationChannelAsync("renewals", {
       name: "Reminders",

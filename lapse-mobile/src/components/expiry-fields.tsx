@@ -1,5 +1,4 @@
 import { MotionPressable } from "@/components/pressable";
-import { GuideTarget } from "./guidance";
 import { useEffect, useState } from "react";
 import {
   Platform,
@@ -106,7 +105,7 @@ export function ExpiryFields({
     marginBottom: 8,
   };
   return (
-    <GuideTarget name="Expiry, renewal and combined recurrence">
+    <View>
       <View>
         <Text style={label}>Expiration type</Text>
         <View
@@ -428,6 +427,6 @@ export function ExpiryFields({
           />
         </BottomSheet>
       </View>
-    </GuideTarget>
+    </View>
   );
 }

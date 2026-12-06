@@ -6,6 +6,15 @@ import { api, getSession, notificationRequest, ApiError } from "./api";
 import { readLocal, writeLocal, bounded } from "@/utils/local";
 import { Notifications } from "./notifications";
 export class NotificationProtocolError extends Error {}
+let registrationPauses = 0;
+const pendingRegistrations = new Set<Promise<unknown>>();
+
+export function pausePushRegistration() {
+  registrationPauses++;
+  return () => {
+    registrationPauses--;
+  };
+}
 export async function installationId() {
   let id = await readLocal("lapse.installation");
   if (!id) {
@@ -28,6 +37,7 @@ export async function registerPush(
     return true;
   }
   if (
+    registrationPauses ||
     Platform.OS === "web" ||
     !isDevice ||
     Constants.executionEnvironment === "storeClient"
@@ -38,6 +48,7 @@ export async function registerPush(
     Constants.expoConfig?.extra?.eas?.projectId;
   if (!projectId) return false;
   const expectedUser = getSession()?.user.id;
+  if (!expectedUser) return false;
   const token = await bounded(
     Notifications.getExpoPushTokenAsync({ projectId }),
     null,
@@ -47,13 +58,21 @@ export async function registerPush(
     throw new Error(
       "Unable to register for push notifications. Check connectivity and the native build.",
     );
-  if (getSession()?.user.id !== expectedUser) return false;
-  const result = await api.registerDevice({
-    id: await installationId(),
+  const id = await installationId();
+  if (registrationPauses || getSession()?.user.id !== expectedUser)
+    return false;
+  const registration = api.registerDevice({
+    id,
     token: token.data,
     enabled,
     preferences,
   });
+  pendingRegistrations.add(registration);
+  const result = await registration.finally(() =>
+    pendingRegistrations.delete(registration),
+  );
+  if (registrationPauses || getSession()?.user.id !== expectedUser)
+    return false;
   if (result.protocolVersion !== 2) {
     // An older worker cannot deliver event reminders. Unregister before local fallback.
     await unregisterPush();
@@ -64,16 +83,29 @@ export async function registerPush(
   return result.registered;
 }
 export async function unregisterPush() {
+  const expectedUser = getSession()?.user.id;
   const id = await readLocal("lapse.installation");
-  if (id) await api.removeDevice(id);
+  if (registrationPauses) {
+    // Complete any registration already sent before disabling this installation.
+    await Promise.allSettled(pendingRegistrations);
+  }
+  if (id && expectedUser && getSession()?.user.id === expectedUser)
+    await api.removeDevice(id);
 }
 
 export async function setScheduledHandoff(ready: boolean) {
+  const expectedUser = getSession()?.user.id;
   const id = await readLocal("lapse.installation");
   if (!id) {
     if (ready) throw new Error("Push registration is unavailable.");
     return;
   }
+  if (
+    registrationPauses ||
+    !expectedUser ||
+    getSession()?.user.id !== expectedUser
+  )
+    return;
   await api.setScheduledHandoff(id, ready);
 }
 

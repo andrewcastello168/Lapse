@@ -1,5 +1,4 @@
 import { MotionPressable } from "@/components/pressable";
-import { api } from "@/services/api";
 import { useState } from "react";
 import { Linking } from "react-native";
 import { router } from "expo-router";
@@ -21,7 +20,7 @@ const articles = [
   ],
   [
     "Getting started",
-    "Choose Add, select a category, then a catalog item or custom item. Enter a name and configure expiry. Review the API preview before saving. Custom items inherit category artwork. Use Help & tour on any screen to replay its contextual guide.",
+    "Choose Add, select a category, then a catalog item or custom item. Enter a name and configure expiry. Review the API preview before saving. Custom items inherit category artwork.",
   ],
   [
     "Expiry types and NEVER",
@@ -37,7 +36,7 @@ const articles = [
   ],
   [
     "Dashboard, status and filters",
-    "Overdue is separate from upcoming filters. Due today means zero days remaining. Expiring soon means 1?7 days. Default window is 3 months. All includes no-expiry items. Item counts differ from repeated scheduled occurrences. Search and category filters narrow the item list.",
+    "Overdue is separate from upcoming filters. Due today means zero days remaining. Expiring soon means 1–7 days. The default period is 7 days. All includes no-expiry items. Item counts differ from repeated scheduled occurrences. Search and category filters narrow the item list.",
   ],
   [
     "Calendar and timeline",
@@ -45,7 +44,7 @@ const articles = [
   ],
   [
     "Reminders and notification permissions",
-    "In Settings, open Notifications to set defaults for Events and Expirations. New accounts start with 15 minutes before events and one day before expirations. Open Expirations to choose a Notify at hour. Under Device, use Notification permission to manage access on this device. Your device’s power settings and internet connection can affect when pushes arrive.",
+    "In Settings, open Notifications to turn Reminders on or off and set defaults for Events and Expirations. New accounts start with 15 minutes before events and one day before expirations. Open Expirations to choose a Notify at hour. If Lapse needs permission, turn on Reminders and follow the device prompt. Your device’s power settings and internet connection can affect when pushes arrive.",
   ],
   [
     "Timezone and travel",
@@ -62,7 +61,6 @@ const articles = [
 ] as const;
 export default function Help() {
   const [search, setSearch] = useState("");
-  const [replayMessage, setReplayMessage] = useState("");
   const { colors: c } = usePreferences();
   const support = process.env.EXPO_PUBLIC_SUPPORT_URL;
   return (
@@ -91,58 +89,6 @@ export default function Help() {
             </Text>
           </MotionPressable>
         ))}
-      <Button
-        title="Replay welcome slides"
-        onPress={() => router.push("/?intro=1")}
-      />
-      <Button
-        title="Replay dashboard tour"
-        onPress={() => router.push("/(tabs)?tour=replay")}
-      />
-      <Button
-        title="Replay adding items tour"
-        onPress={() => router.push("/add-flow?tour=replay")}
-      />
-      <Button
-        title="Replay calendar tour"
-        onPress={() => router.push("/(tabs)/calendar?tour=replay")}
-      />
-      <Button
-        title="Replay notification settings tour"
-        onPress={() =>
-          router.push("/settings?section=notifications&tour=replay")
-        }
-      />
-      <Button
-        title="Replay item details and renewal tour"
-        onPress={() => {
-          void api
-            .userItems()
-            .then((items) => {
-              if (items[0])
-                router.push({
-                  pathname: "/item/[id]",
-                  params: { id: items[0].id, tour: "replay" },
-                });
-              else
-                setReplayMessage(
-                  "Add an item first, then replay its details and renewal guide.",
-                );
-            })
-            .catch(() =>
-              setReplayMessage(
-                "Open a saved item when connected, then choose Help & tour.",
-              ),
-            );
-        }}
-      />
-      {replayMessage ? (
-        <Text style={{ color: c.muted, lineHeight: 22 }}>{replayMessage}</Text>
-      ) : null}
-      <Text style={{ color: c.muted, lineHeight: 22 }}>
-        Use Help & tour on Dashboard, Add, Item details, Calendar or
-        Notification settings to replay each guide.
-      </Text>
       {support && /^https:\/\//.test(support) ? (
         <Button
           title="Contact support"

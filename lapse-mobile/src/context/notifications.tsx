@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { readLocal, writeLocal } from "@/utils/local";
+import { bounded, readLocal, writeLocal } from "@/utils/local";
 import {
   registerPush,
   NotificationProtocolError,
@@ -23,21 +23,27 @@ import {
   inboxEntry,
   Notifications,
   permission,
+  supportsNotificationPermission,
   readInbox,
   reconcileReminders,
   cancelItemReminders,
   writeInbox,
   type InboxEntry,
 } from "@/services/notifications";
-type Permission = "unsupported" | "granted" | "undetermined" | "denied";
+import {
+  deliveryPreference,
+  notificationSetupState,
+  type NotificationPermission,
+} from "@/utils/preferences";
 const Context = createContext({
-  permission: "undetermined" as Permission,
+  permission: null as NotificationPermission | null,
+  onboarding: "checking" as ReturnType<typeof notificationSetupState>,
+  changingPermission: false,
   error: "",
   syncing: false,
   inbox: [] as InboxEntry[],
   sync: async () => {},
-  requestPermission: async () => {},
-  managePermission: async () => {},
+  setEnabled: async (_enabled: boolean, _finishSetup = false) => {},
   markRead: async (_id: string) => {},
   markAllRead: async () => {},
   unread: 0,
@@ -57,13 +63,45 @@ export function NotificationsProvider({
 function DeviceNotifications({ children }: { children: React.ReactNode }) {
   const { user, initializing } = useAuth();
   const prefs = usePreferences();
-  const [status, setStatus] = useState<Permission>("undetermined");
+  const [status, setStatus] = useState<NotificationPermission | null>(() =>
+    supportsNotificationPermission() ? null : "unsupported",
+  );
+  const [initialPermission, setInitialPermission] = useState<
+    NotificationPermission | undefined
+  >(() => (supportsNotificationPermission() ? undefined : "unsupported"));
+  const onboarding = notificationSetupState(
+    !user || prefs.notificationSetupComplete,
+    initialPermission,
+  );
+  const [changingPermission, setChangingPermission] = useState(false);
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
   const [banner, setBanner] = useState<InboxEntry | null>(null);
   const lastBanner = useRef<string | undefined>(undefined);
   const openedDeviceSettings = useRef(false);
+  const changing = useRef(false);
+  const mounted = useRef(true);
+  const accountId = user?.id;
+  const onboardingRef = useRef(onboarding);
+  useEffect(() => {
+    onboardingRef.current = onboarding;
+  }, [onboarding]);
+  const { ready, notificationSetupComplete, update } = prefs;
+  useEffect(() => {
+    if (!accountId || !ready || notificationSetupComplete || initialPermission)
+      return;
+    let active = true;
+    void bounded(permission(), "undetermined" as const).then((allowed) => {
+      if (!active || getSession()?.user.id !== accountId) return;
+      setStatus(allowed);
+      setInitialPermission(allowed);
+      if (allowed === "granted") update({ notificationSetupComplete: true });
+    });
+    return () => {
+      active = false;
+    };
+  }, [accountId, ready, notificationSetupComplete, initialPermission, update]);
   useEffect(() => {
     if (!banner) return;
     const timeout = setTimeout(() => setBanner(null), 12000);
@@ -98,8 +136,6 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     latestPrefs.current = prefs;
   }, [prefs]);
-  const accountId = user?.id;
-  const mounted = useRef(true);
   const inboxFetchedAt = useRef(0);
   const remoteSnapshot = useRef<
     Awaited<ReturnType<typeof api.notificationPreferences>> | undefined
@@ -108,7 +144,7 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
   const deliveryState = useRef<string | null | undefined>(undefined);
   const lastPlan = useRef("");
   const lastRegistration = useRef(0);
-  const lastPermission = useRef<Permission | undefined>(undefined);
+  const lastPermission = useRef<NotificationPermission | undefined>(undefined);
   const work = useRef<Promise<void> | undefined>(undefined);
   const queued = useRef<
     "settings" | "foreground" | "item" | "manual" | "token" | undefined
@@ -123,7 +159,12 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
       const current = () =>
         mounted.current && getSession()?.user.id === accountId;
       let preferences = latestPrefs.current;
-      if (!preferences.ready || !current()) return;
+      if (
+        !preferences.ready ||
+        onboardingRef.current !== "complete" ||
+        !current()
+      )
+        return;
       const explicit = reason === "manual" || reason === "token";
       if (reason === "item" && deliveryState.current === "active") return;
       const allowed = await permission();
@@ -131,24 +172,43 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
       const permissionChanged = lastPermission.current !== allowed;
       lastPermission.current = allowed;
       setStatus(allowed);
+      if (reason === "foreground" && openedDeviceSettings.current) {
+        openedDeviceSettings.current = false;
+        if (allowed === "granted" && !preferences.remindersEnabled) {
+          preferences.setReminderDelivery(true);
+          return;
+        }
+      }
       if (deliveryState.current === undefined) {
         deliveryState.current = await readLocal("lapse.push.v2." + accountId);
         if (!current()) return;
       }
-      const mustRemove = !preferences.remindersEnabled || allowed === "denied";
-      if (
-        mustRemove &&
-        (permissionChanged || deliveryState.current !== "inactive" || explicit)
-      ) {
-        await reconcileReminders([]);
-        lastPlan.current = "";
-        await registerPush(false);
+      const blocked = allowed === "denied" || allowed === "undetermined";
+      const disableDevice = async () => {
         if (!current()) return;
-        await writeLocal("lapse.push.v2." + accountId, "inactive");
-        deliveryState.current = "inactive";
-      }
+        try {
+          await reconcileReminders([]);
+          lastPlan.current = "";
+          if (!current()) return;
+          await registerPush(false);
+          if (!current()) return;
+          await writeLocal("lapse.push.v2." + accountId, "inactive");
+          deliveryState.current = "inactive";
+        } catch {
+          if (current())
+            setError(
+              "Unable to disable reminders on this device. Tap Retry in Settings.",
+            );
+        }
+      };
+      const removeBeforeRead =
+        (blocked || !preferences.remindersEnabled) &&
+        (permissionChanged || deliveryState.current !== "inactive" || explicit);
+      if (removeBeforeRead) await disableDevice();
+      if (!current()) return;
       const fetchRemote =
         explicit ||
+        (reason === "settings" && latestPrefs.current.reminderChoicePending) ||
         !remoteSnapshot.current ||
         (reason === "foreground" &&
           Date.now() - remoteFetchedAt.current > 60000);
@@ -189,19 +249,35 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
         if (!current()) return;
         remoteSnapshot.current = remote;
         if (fetchRemote) remoteFetchedAt.current = Date.now();
-        if (!remoteHydrated.current) {
-          remoteHydrated.current = true;
-          if (remote.initialized && preferences.notificationRevision === 0) {
-            const values = {
-              remindersEnabled: remote.enabled,
-              reminderOffsets: remote.offsets,
-              reminderHour: remote.hour,
-              eventReminderMinutes: remote.event_timed_offsets_minutes ?? [15],
-              allDayReminderDays: remote.event_all_day_offsets_days ?? [0],
-            };
+        preferences = latestPrefs.current;
+        if (remote.initialized) {
+          const enabled = deliveryPreference(preferences, remote.enabled);
+          const hydrateDefaults =
+            !remoteHydrated.current && preferences.notificationRevision === 0;
+          if (hydrateDefaults || enabled !== preferences.remindersEnabled) {
+            const values = hydrateDefaults
+              ? {
+                  remindersEnabled: enabled,
+                  reminderOffsets: remote.offsets,
+                  reminderHour: remote.hour,
+                  eventReminderMinutes: remote.event_timed_offsets_minutes ?? [
+                    15,
+                  ],
+                  allDayReminderDays: remote.event_all_day_offsets_days ?? [0],
+                }
+              : { remindersEnabled: enabled };
             preferences.hydrateReminders(values);
             preferences = { ...preferences, ...values };
           }
+        }
+        remoteHydrated.current = true;
+        if (
+          !removeBeforeRead &&
+          !preferences.remindersEnabled &&
+          deliveryState.current !== "inactive"
+        ) {
+          await disableDevice();
+          if (!current()) return;
         }
         const values = {
           enabled: preferences.remindersEnabled,
@@ -239,7 +315,15 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
             event_all_day_offsets_days: values.eventAllDayOffsetsDays,
           };
         }
-        if (!values.enabled || allowed === "denied") return;
+        if (preferences.reminderChoicePending)
+          preferences.confirmReminderDelivery(values.enabled);
+        if (
+          !values.enabled ||
+          blocked ||
+          (latestPrefs.current.reminderChoicePending &&
+            !latestPrefs.current.remindersEnabled)
+        )
+          return;
         if (remote.configured && allowed === "granted") {
           if (
             deliveryState.current !== "active" ||
@@ -323,7 +407,11 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
 
   const enqueue = useCallback(
     (reason: NonNullable<typeof queued.current>) => {
-      if (!queued.current || ["manual", "token", "settings"].includes(reason))
+      if (
+        !queued.current ||
+        ["manual", "token", "settings"].includes(reason) ||
+        (reason === "foreground" && openedDeviceSettings.current)
+      )
         queued.current = reason;
       if (work.current) return work.current;
       work.current = Promise.resolve()
@@ -370,6 +458,7 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
   }, [user]);
   const preferenceKey = JSON.stringify([
     prefs.remindersEnabled,
+    prefs.reminderChoicePending,
     prefs.reminderOffsets,
     prefs.reminderHour,
     prefs.timezone,
@@ -377,8 +466,9 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     prefs.allDayReminderDays,
   ]);
   useEffect(() => {
-    if (!initializing && prefs.ready) void enqueue("settings");
-  }, [enqueue, initializing, prefs.ready, preferenceKey]);
+    if (!initializing && prefs.ready && onboarding === "complete")
+      void enqueue("settings");
+  }, [enqueue, initializing, prefs.ready, preferenceKey, onboarding]);
   useEffect(() => {
     mounted.current = true;
     const unsubscribe = subscribeItems((change) => {
@@ -397,7 +487,6 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
         state === "active" &&
         (openedDeviceSettings.current || Date.now() - lastForeground > 15000)
       ) {
-        openedDeviceSettings.current = false;
         lastForeground = Date.now();
         void enqueue("foreground");
       }
@@ -433,6 +522,7 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     if (
       initializing ||
       !user ||
+      onboarding !== "complete" ||
       Platform.OS === "web" ||
       Constants.executionEnvironment === "storeClient"
     )
@@ -515,23 +605,9 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
       response.remove();
       Notifications.setNotificationHandler(null);
     };
-  }, [merge, user, initializing]);
-  const requestPermission = async () => {
-    try {
-      setStatus(await permission(true));
-      await sync();
-    } catch {
-      setError(
-        "Unable to enable notifications. Check device settings and use a matching native build",
-      );
-    }
-  };
-  const managePermission = async () => {
-    if (status === "unsupported") return;
-    if (status === "undetermined") {
-      await requestPermission();
-      return;
-    }
+  }, [merge, user, initializing, onboarding]);
+  const openDeviceSettings = async () => {
+    if (!mounted.current || getSession()?.user.id !== accountId) return;
     openedDeviceSettings.current = true;
     try {
       await Linking.openSettings();
@@ -541,6 +617,46 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
         "Device settings",
         "Open your device settings to change notification access for Lapse.",
       );
+    }
+  };
+  const setEnabled = async (enabled: boolean, finishSetup = false) => {
+    if (!accountId || changing.current) return;
+    const current = () =>
+      mounted.current && getSession()?.user.id === accountId;
+    if (!current()) return;
+    setError("");
+    if (!enabled) {
+      openedDeviceSettings.current = false;
+      prefs.setReminderDelivery(false, finishSetup);
+      return;
+    }
+    changing.current = true;
+    setChangingPermission(true);
+    try {
+      const before = await permission();
+      if (!current()) return;
+      const allowed =
+        before === "undetermined" ? await permission(true) : before;
+      if (!current()) return;
+      setStatus(allowed);
+      if (allowed === "granted" || finishSetup) {
+        prefs.setReminderDelivery(allowed === "granted", finishSetup);
+      } else if (allowed === "denied") {
+        Alert.alert(
+          "Allow notifications",
+          "Open device settings to allow notifications for Lapse.",
+          [
+            { text: "Cancel", style: "cancel" },
+            { text: "Open settings", onPress: () => void openDeviceSettings() },
+          ],
+        );
+      }
+    } catch {
+      if (current())
+        setError("Unable to check notification permission. Please try again.");
+    } finally {
+      changing.current = false;
+      if (current()) setChangingPermission(false);
     }
   };
   const markRead = async (id: string) => {
@@ -561,12 +677,13 @@ function DeviceNotifications({ children }: { children: React.ReactNode }) {
     <Context.Provider
       value={{
         permission: status,
+        onboarding,
+        changingPermission,
         error,
         syncing,
         inbox,
         sync,
-        requestPermission,
-        managePermission,
+        setEnabled,
         markRead,
         unread: inbox.filter((row) => !row.read).length,
         markAllRead: async () => {

@@ -95,13 +95,25 @@ const safeCookie = (req: Request) => {
   return matches.length === 1 && opaque.test(value) ? value : '';
 };
 
-function render(res: Response, title: string, content: string, status = 200) {
+function render(
+  res: Response,
+  title: string,
+  content: string,
+  {
+    status = 200,
+    callbackOrigin,
+  }: { status?: number; callbackOrigin?: string } = {},
+) {
   const nonce = secret();
+  // Chromium applies form-action to redirects after a form submission.
+  const formAction = callbackOrigin ? `'self' ${callbackOrigin}` : "'self'";
   privateHeaders(res);
   res
     .status(status)
     .set({
-      'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      // A same-origin form POST needs to send its Origin for verifiedForm().
+      'Referrer-Policy': 'same-origin',
+      'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; form-action ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
       'X-Frame-Options': 'DENY',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     })
@@ -204,7 +216,7 @@ export class IntegrationBrowser {
       <label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" maxlength="254" required>
       <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
       <div class="actions"><button type="submit">Sign in</button></div></form>`,
-      failed ? 401 : 200,
+      { status: failed ? 401 : 200 },
     );
   }
 
@@ -356,6 +368,7 @@ export class IntegrationBrowser {
       <form method="post" action="/oauth/authorize/decision">${hidden('csrf', this.oauth.csrf(rotated))}
       <div class="actions"><button name="decision" value="allow">${scopes.length === 1 && scopes[0] === 'items:read' ? 'Allow read access' : 'Allow requested access'}</button>
       <button class="quiet" name="decision" value="deny">Deny access</button></div></form>`,
+      { callbackOrigin: httpsUrl(client.redirect_uri).origin },
     );
   }
 

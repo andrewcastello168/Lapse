@@ -387,12 +387,22 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
       });
       const user = await account();
       const login = await requestGrant().expect(200);
+      expect(login.headers['referrer-policy']).toBe('same-origin');
+      expect(login.headers['content-security-policy']).toContain(
+        "form-action 'self';",
+      );
       const fields = { csrf: csrf(login), email: user.email, password };
       await browserPost(
         '/oauth/authorize/login',
         formCookie(login),
         fields,
         'https://other.example.test',
+      ).expect(403);
+      await browserPost(
+        '/oauth/authorize/login',
+        formCookie(login),
+        fields,
+        'null',
       ).expect(403);
       await browserPost('/oauth/authorize/login', formCookie(login), {
         ...fields,
@@ -403,14 +413,23 @@ describe.skipIf(process.env.RUN_LAPSE_INTEGRATION_TESTS !== '1')(
         formCookie(login),
         fields,
       ).expect(200);
+      expect(screen.headers['referrer-policy']).toBe('same-origin');
+      expect(screen.headers['content-security-policy']).toContain(
+        `form-action 'self' ${new URL(callback).origin};`,
+      );
       await browserPost('/oauth/authorize/decision', formCookie(login), {
         csrf: csrf(login),
         decision: 'allow',
       }).expect(400);
-      await browserPost('/oauth/authorize/decision', formCookie(screen), {
-        csrf: csrf(screen),
-        decision: 'deny',
-      }).expect(303);
+      const denied = await browserPost(
+        '/oauth/authorize/decision',
+        formCookie(screen),
+        {
+          csrf: csrf(screen),
+          decision: 'deny',
+        },
+      ).expect(303);
+      expect(denied.headers['referrer-policy']).toBe('no-referrer');
       await browserPost('/oauth/authorize/decision', formCookie(screen), {
         csrf: csrf(screen),
         decision: 'allow',

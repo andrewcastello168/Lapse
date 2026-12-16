@@ -1,30 +1,52 @@
+![Lapse dashboard and calendar. Everything has a date.](assets/preview/lapse.png)
+
+<p align="center">
+  <a href="https://github.com/andrewcastello168/Lapse/releases/download/v1.0.0-preview.1/Lapse-v1.0.0-preview.1.apk"><img src="https://img.shields.io/badge/Download_Android_APK-26785B?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download Lapse for Android"></a>
+  <a href="https://github.com/andrewcastello168/Lapse/releases/tag/v1.0.0-preview.1"><img src="https://img.shields.io/badge/Release-v1.0.0--preview.1-181818?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Preview release notes"></a>
+</p>
+
 # Lapse
 
-Personal Expiration & Renewal Manager — keep track of subscriptions, documents, memberships, vehicle taxes and other important dates in one place.
+Lapse is a mobile app for tracking expiration dates, renewals and events. Check what’s due in the next 30 days, or open the calendar to see what falls on a particular date.
 
-## Product scope
-Lapse is designed to support one-time, recurring and no-expiration items, automatic schedule rolling, manual renewal confirmation, category and master-item catalogs, custom items, a dashboard with date filters, calendar and reminders. See the requirements for target behavior; this list is not a claim that every feature is implemented.
+## Try the Android preview
 
-## Stack
-- Mobile: Expo, React Native, TypeScript, Expo Router.
-- API: NestJS, TypeScript, JWT.
-- Database: PostgreSQL on Supabase, Knex.
-- Storage: Supabase Storage (`lapse-bucket`).
-- Package manager: pnpm.
+[Download the APK](https://github.com/andrewcastello168/Lapse/releases/download/v1.0.0-preview.1/Lapse-v1.0.0-preview.1.apk) on your Android device, open the file and follow the installation prompts. Allow notifications if you want reminders.
 
-## Structure
-```text
-Lapse/
-├── AGENTS.md
-├── README.md
-├── docs/
-│   ├── REQUIREMENTS.md
-│   └── design/mobile-mockup.png
-├── lapse-api/
-└── lapse-mobile/
+This preview is for testing. Keep a separate record of important deadlines and [report issues on GitHub](https://github.com/andrewcastello168/Lapse/issues).
+
+## A subscription that ends on December 31
+
+Say your Apple Music subscription ends on December 31. Open **Add item**, choose **Subscription** and select **Apple Music**. Set the expiration date, then choose reminders for three days before and one day before. That gives you time to decide whether to renew.
+
+You can write a short message for the notification and keep extra details in your private notes.
+
+<p align="center">
+  <img src="assets/preview/catalog.png" alt="Subscription catalog" width="29%">
+  &nbsp;
+  <img src="assets/preview/reminders.png" alt="Reminders set for three days and one day before expiration" width="29%">
+  &nbsp;
+  <img src="assets/preview/calendar.png" alt="Calendar showing Apple Music on December 31" width="29%">
+</p>
+
+## How it works
+
+The mobile app uses Expo Router and React Native. The NestJS API connects to PostgreSQL through Knex and returns catalog image URLs from Supabase Storage.
+
+```mermaid
+flowchart TD
+    M["Lapse mobile app"] -->|Requests| A["NestJS API"]
+    A -->|Knex| D[("PostgreSQL")]
+    M -->|Catalog images| S["Supabase Storage"]
 ```
 
+- [Mobile client](lapse-mobile/) and [backend](lapse-api/) use TypeScript and pnpm.
+
 ## Local development
+
+<details>
+<summary>Set up the API and mobile app</summary>
+
 Install compatible Node.js and pnpm versions according to the repository's package manifests. Obtain access to the development Supabase project. Review existing environment examples and package scripts before starting.
 
 ### Backend
@@ -32,6 +54,11 @@ Install compatible Node.js and pnpm versions according to the repository's packa
 cd lapse-api
 pnpm install
 pnpm run db:inspect
+```
+
+Check the migration status and confirm you are connected to the development database before continuing.
+
+```bash
 pnpm run db:migrate
 pnpm run start:dev
 ```
@@ -56,16 +83,10 @@ For public catalog images, the API uses each Storage object's update timestamp t
 
 Category lists share API ordering, with Others last and the remaining categories in catalog ID order. Home, Items, and the category list get both item types with one `/categories?includeEvents=true` request. Creation and editing use the appropriate item-type catalog.
 
-## Documentation
-- [Agent guidelines](AGENTS.md)
-- [Product requirements](docs/REQUIREMENTS.md)
-- [JARVIS OAuth2 API, CRUD contract, and local verification](docs/JARVIS_INTEGRATION.md)
-- [Mobile design reference](docs/design/mobile-mockup.png)
-
-Actual environment names, scripts, ports, migration state and implemented endpoints must be verified against source code; they were not available when this document was drafted.
-
-## Implementation and verification
-
-See [implementation checklist](docs/IMPLEMENTATION.md) and [API/runtime guide](docs/API.md). The live Supabase schema was inspected and reconciled with an additive Knex migration. Preserve existing IDs and the NEVER value.
+### Reminder delivery and account recovery
 
 Set backend `SUPABASE_URL` for image delivery and configure SMTP plus `PASSWORD_RESET_URL` for password-reset email. Hosted push is primary after device registration and local-queue handoff. Native local fallback keeps up to 60 future reminders on devices that have not completed handoff. Either delivery method requires notification permission and a compatible native build.
+
+</details>
+
+Designed and developed by [Andrew Castello Purba](https://github.com/andrewcastello168).
